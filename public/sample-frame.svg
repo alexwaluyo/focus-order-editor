@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844" viewBox="0 0 390 844">
+  <rect width="390" height="844" fill="#f6f3ee"/>
+  <rect width="390" height="72" fill="#1f3a34"/>
+  <text x="24" y="44" fill="#f6f3ee" font-family="Georgia, serif" font-size="20">Harbor</text>
+  <circle cx="346" cy="36" r="12" fill="#d7e4df"/>
+  <text x="24" y="124" fill="#1c2421" font-family="Georgia, serif" font-size="28">Saved places</text>
+  <rect x="24" y="156" width="342" height="248" rx="20" fill="#ffffff"/>
+  <rect x="40" y="172" width="310" height="132" rx="14" fill="#c9d7c2"/>
+  <text x="40" y="332" fill="#1c2421" font-family="Georgia, serif" font-size="22">North pier</text>
+  <text x="40" y="362" fill="#4d5b56" font-family="sans-serif" font-size="15">Quiet water, open until dusk.</text>
+  <rect x="24" y="432" width="342" height="52" rx="16" fill="#1f3a34"/>
+  <text x="148" y="464" fill="#f6f3ee" font-family="sans-serif" font-size="16">Get directions</text>
+</svg>

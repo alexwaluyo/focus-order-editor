@@ -1,0 +1,482 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { announcement } from "@/lib/a11y/announce";
+import { exportCompose, exportJson, exportSwift } from "@/lib/a11y/export";
+import { moveStop, orderedStops } from "@/lib/a11y/order";
+import type { A11yNode, Platform, ScreenModel } from "@/lib/a11y/types";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+
+type FrameChoice = { id: string; name: string; page: string };
+
+function markerLayout(stops: string[], model: ScreenModel, frameHeight: number) {
+  const originY = model.nodes[model.nodeId]?.bounds?.y ?? 0;
+  const height = frameHeight || model.height;
+  const minGap = 36;
+  const placed = stops.flatMap((id, index) => {
+    const bounds = model.nodes[id]?.bounds;
+    if (!bounds) return [];
+    return [{ id, index, top: ((bounds.y - originY + bounds.height / 2) / model.height) * height }];
+  });
+  placed.sort((a, b) => a.top - b.top);
+  let previous = -minGap;
+  for (const marker of placed) {
+    if (marker.top < previous + minGap) marker.top = previous + minGap;
+    previous = marker.top;
+  }
+  return placed;
+}
+
+function draftKey(model: ScreenModel) {
+  return `foe-draft:${model.fileKey}:${model.nodeId}`;
+}
+
+function loadDraft(model: ScreenModel): ScreenModel {
+  try {
+    const raw = localStorage.getItem(draftKey(model));
+    if (!raw) return model;
+    const saved = JSON.parse(raw) as ScreenModel;
+    if (saved.fileKey !== model.fileKey || saved.nodeId !== model.nodeId) return model;
+    return { ...model, nodes: saved.nodes, sequence: saved.sequence };
+  } catch {
+    return model;
+  }
+}
+
+export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
+  const router = useRouter();
+  const [url, setUrl] = useState("");
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [frames, setFrames] = useState<FrameChoice[]>([]);
+  const [model, setModel] = useState<ScreenModel | null>(null);
+  const [platform, setPlatform] = useState<Platform>("ios");
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [speech, setSpeech] = useState(false);
+  const [exportTab, setExportTab] = useState<"swift" | "compose" | "json">("swift");
+  const [frameHeight, setFrameHeight] = useState(0);
+
+  const stops = useMemo(() => (model ? orderedStops(model) : []), [model]);
+  const active = model && activeId ? model.nodes[activeId] : null;
+
+  useEffect(() => {
+    if (!model) return;
+    localStorage.setItem(draftKey(model), JSON.stringify(model));
+  }, [model]);
+
+  useEffect(() => {
+    if (!speech || !active) return;
+    const utterance = new SpeechSynthesisUtterance(announcement(active, platform));
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(utterance);
+  }, [speech, active, platform]);
+
+  function applyModel(next: ScreenModel) {
+    const restored = loadDraft(next);
+    const nextStops = orderedStops(restored);
+    setModel(restored);
+    setActiveId(nextStops[0] ?? null);
+    setFrames([]);
+    setError("");
+  }
+
+  async function openSample() {
+    setLoading(true);
+    setError("");
+    setStatus("Loading the sample screen…");
+    try {
+      const response = await fetch("/api/sample");
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error ?? "The sample screen could not be opened.");
+      applyModel(body as ScreenModel);
+      setStatus("Sample screen. This is a rehearsal, not a device check.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The sample screen could not be opened.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadFigma(nodeId?: string) {
+    setLoading(true);
+    setError("");
+    setStatus("Reading the Figma frame…");
+    try {
+      const params = new URLSearchParams({ url });
+      if (nodeId) params.set("nodeId", nodeId);
+      const response = await fetch(`/api/figma?${params.toString()}`);
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error ?? "That Figma URL could not be loaded.");
+      if (body.frames) {
+        setFrames(body.frames as FrameChoice[]);
+        setStatus(`Choose a frame from ${body.fileName}.`);
+        return;
+      }
+      applyModel(body as ScreenModel);
+      setStatus("Local draft. These edits are not saved back to Figma yet.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That Figma URL could not be loaded.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function updateNode(id: string, patch: Partial<A11yNode>) {
+    setModel((current) => {
+      if (!current) return current;
+      const node = current.nodes[id];
+      if (!node) return current;
+      return {
+        ...current,
+        nodes: {
+          ...current.nodes,
+          [id]: { ...node, ...patch, source: "designer", confidence: "high", reason: "Edited in the studio." },
+        },
+      };
+    });
+  }
+
+  function selectStop(id: string) {
+    setActiveId(id);
+  }
+
+  function step(direction: -1 | 1) {
+    if (!activeId || stops.length === 0) return;
+    const index = stops.indexOf(activeId);
+    const next = stops[index + direction];
+    if (next) setActiveId(next);
+  }
+
+  const exportText = model
+    ? exportTab === "swift"
+      ? exportSwift(model)
+      : exportTab === "compose"
+        ? exportCompose(model)
+        : exportJson(model)
+    : "";
+
+  return (
+    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-4 py-6">
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-sm text-muted-foreground">Focus order editor</p>
+          <h1 className="font-heading text-3xl">Studio</h1>
+        </div>
+        <Button
+          variant="outline"
+          onClick={async () => {
+            await fetch("/api/session", { method: "DELETE" });
+            router.push("/");
+            router.refresh();
+          }}
+        >
+          Use a different token
+        </Button>
+      </header>
+
+      <section className="rounded-2xl border border-border bg-card p-4">
+        <p className="text-sm leading-6 text-muted-foreground">
+          This preview is a rehearsal. VoiceOver and TalkBack on a device remain the check that counts.
+          Edits stay in this browser until a Figma plugin can save them back to the file.
+        </p>
+        <div className="mt-4 flex flex-col gap-3 md:flex-row">
+          <Input
+            value={url}
+            onChange={(event) => setUrl(event.target.value)}
+            placeholder="https://www.figma.com/design/…"
+            aria-label="Figma file or frame URL"
+            disabled={sampleOnly}
+          />
+          <Button onClick={() => loadFigma()} disabled={loading || sampleOnly || url.trim().length === 0}>
+            Load frame
+          </Button>
+          <Button variant="secondary" onClick={openSample} disabled={loading}>
+            Open sample screen
+          </Button>
+        </div>
+        {sampleOnly ? (
+          <p className="mt-3 text-sm text-muted-foreground">
+            sample-preview can open the sample screen. Enter a real Figma token to load a file.
+          </p>
+        ) : null}
+        {loading ? <p className="mt-3 text-sm">Loading…</p> : null}
+        {status ? <p className="mt-3 text-sm text-muted-foreground">{status}</p> : null}
+        {error ? (
+          <p role="alert" className="mt-3 text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
+        {frames.length > 0 ? (
+          <ul className="mt-4 grid gap-2">
+            {frames.map((frame) => (
+              <li key={frame.id}>
+                <Button variant="outline" className="w-full justify-start" onClick={() => loadFigma(frame.id)}>
+                  {frame.page}: {frame.name}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {!model && !loading && frames.length === 0 ? (
+          <p className="mt-4 text-sm text-muted-foreground">Paste a frame URL, or open the sample screen to begin.</p>
+        ) : null}
+      </section>
+
+      {model ? (
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,22rem)_1fr]">
+          <section className="rounded-2xl border border-border bg-card p-4">
+            <div className="mx-auto flex w-full max-w-[430px] items-stretch gap-2">
+              <div className="relative w-9 shrink-0">
+                {markerLayout(stops, model, frameHeight).map(({ id, index, top }) => {
+                  const node = model.nodes[id];
+                  if (!node) return null;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => selectStop(id)}
+                      className={`absolute left-0 flex size-8 -translate-y-1/2 items-center justify-center rounded-full border text-xs font-medium ${
+                        id === activeId
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-background text-foreground"
+                      }`}
+                      style={{ top: `${top}px` }}
+                      aria-label={`Focus stop ${index + 1}: ${node.ios.label}`}
+                    >
+                      {index + 1}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="relative min-w-0 flex-1 overflow-hidden rounded-xl border border-border bg-muted">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={model.imageUrl}
+                  alt={`${model.name} frame`}
+                  className="block h-auto w-full"
+                  onLoad={(event) => setFrameHeight(event.currentTarget.clientHeight)}
+                />
+                {active?.bounds ? (
+                  <div
+                    className="pointer-events-none absolute rounded-md border-2 border-white shadow-[0_0_0_2px_rgba(31,58,52,0.9)]"
+                    style={{
+                      left: `${((active.bounds.x - (model.nodes[model.nodeId]?.bounds?.x ?? 0)) / model.width) * 100 - 1.5}%`,
+                      top: `${((active.bounds.y - (model.nodes[model.nodeId]?.bounds?.y ?? 0)) / model.height) * 100 - 0.6}%`,
+                      width: `${(active.bounds.width / model.width) * 100 + 3}%`,
+                      height: `${(active.bounds.height / model.height) * 100 + 1.2}%`,
+                    }}
+                  />
+                ) : null}
+              </div>
+            </div>
+          </section>
+
+          <section className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant={platform === "ios" ? "default" : "outline"} onClick={() => setPlatform("ios")}>
+                VoiceOver
+              </Button>
+              <Button variant={platform === "android" ? "default" : "outline"} onClick={() => setPlatform("android")}>
+                TalkBack
+              </Button>
+              <Button variant="outline" onClick={() => step(-1)}>
+                Previous
+              </Button>
+              <Button variant="outline" onClick={() => step(1)}>
+                Next
+              </Button>
+              <label className="ml-auto flex items-center gap-2 text-sm">
+                <Switch checked={speech} onCheckedChange={setSpeech} />
+                Speak approximation
+              </label>
+            </div>
+
+            <div className="rounded-2xl border border-border bg-card p-4">
+              <p className="text-sm text-muted-foreground">
+                {platform === "ios" ? "VoiceOver" : "TalkBack"} caption
+              </p>
+              <p className="mt-2 text-lg">{active ? announcement(active, platform) : "No focus stop selected."}</p>
+              {speech ? (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Browser speech is an approximation. It does not match device VoiceOver or TalkBack.
+                </p>
+              ) : null}
+            </div>
+
+            <ol className="grid gap-2">
+              {stops.map((id, index) => {
+                const node = model.nodes[id];
+                if (!node) return null;
+                return (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      onClick={() => selectStop(id)}
+                      className={`flex w-full items-start justify-between rounded-xl border px-3 py-2 text-left ${
+                        id === activeId ? "border-primary" : "border-border"
+                      }`}
+                    >
+                      <span>
+                        <span className="font-medium">
+                          {index + 1}. {platform === "ios" ? node.ios.label : node.android.contentDescription}
+                        </span>
+                        <span className="mt-1 block text-sm text-muted-foreground">{node.reason}</span>
+                      </span>
+                      {node.confidence !== "high" ? <Badge variant="secondary">Guessed</Badge> : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+
+            {active ? (
+              <div className="grid gap-3 rounded-2xl border border-border bg-card p-4">
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      setModel((current) =>
+                        current
+                          ? { ...current, sequence: moveStop(orderedStops(current), active.id, -1) }
+                          : current,
+                      )
+                    }
+                  >
+                    Move earlier
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      setModel((current) =>
+                        current
+                          ? { ...current, sequence: moveStop(orderedStops(current), active.id, 1) }
+                          : current,
+                      )
+                    }
+                  >
+                    Move later
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      setModel((current) => (current ? { ...current, sequence: null } : current))
+                    }
+                  >
+                    Reset order
+                  </Button>
+                </div>
+
+                <Label htmlFor="include">Include</Label>
+                <select
+                  id="include"
+                  className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
+                  value={active.include}
+                  onChange={(event) => updateNode(active.id, { include: event.target.value as A11yNode["include"] })}
+                >
+                  <option value="focusable">Focusable</option>
+                  <option value="hidden">Hidden</option>
+                  <option value="container">Container</option>
+                </select>
+
+                <Label htmlFor="children">Grouping</Label>
+                <select
+                  id="children"
+                  className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
+                  value={active.children}
+                  onChange={(event) => updateNode(active.id, { children: event.target.value as A11yNode["children"] })}
+                >
+                  <option value="contain">Keep children as separate stops</option>
+                  <option value="combine">Combine into one stop</option>
+                  <option value="ignore">Ignore children</option>
+                </select>
+
+                <Label htmlFor="label">Spoken label</Label>
+                <Input
+                  id="label"
+                  value={platform === "ios" ? active.ios.label : active.android.contentDescription}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    updateNode(active.id, {
+                      ios: { ...active.ios, label: value },
+                      android: { ...active.android, contentDescription: value },
+                    });
+                  }}
+                />
+
+                <Label htmlFor="value">Value or state</Label>
+                <Input
+                  id="value"
+                  value={platform === "ios" ? active.ios.value : active.android.state}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    updateNode(active.id, {
+                      ios: { ...active.ios, value },
+                      android: { ...active.android, state: value },
+                    });
+                  }}
+                />
+
+                <Label htmlFor="hint">VoiceOver hint</Label>
+                <Input
+                  id="hint"
+                  value={active.ios.hint}
+                  onChange={(event) => updateNode(active.id, { ios: { ...active.ios, hint: event.target.value } })}
+                />
+
+                <Label htmlFor="role">Role</Label>
+                <Input
+                  id="role"
+                  value={active.android.role}
+                  onChange={(event) =>
+                    updateNode(active.id, {
+                      android: { ...active.android, role: event.target.value },
+                      ios: { ...active.ios, traits: [event.target.value] },
+                    })
+                  }
+                />
+
+                <label className="flex items-center gap-2 text-sm">
+                  <Switch
+                    checked={active.heading}
+                    onCheckedChange={(checked) => updateNode(active.id, { heading: Boolean(checked) })}
+                  />
+                  Heading
+                </label>
+              </div>
+            ) : null}
+
+            <div className="rounded-2xl border border-border bg-card p-4">
+              <div className="flex flex-wrap gap-2">
+                <Button variant={exportTab === "swift" ? "default" : "outline"} onClick={() => setExportTab("swift")}>
+                  SwiftUI
+                </Button>
+                <Button variant={exportTab === "compose" ? "default" : "outline"} onClick={() => setExportTab("compose")}>
+                  Compose
+                </Button>
+                <Button variant={exportTab === "json" ? "default" : "outline"} onClick={() => setExportTab("json")}>
+                  JSON
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(exportText);
+                  }}
+                >
+                  Copy
+                </Button>
+              </div>
+              <Textarea readOnly value={exportText} className="mt-3 min-h-56 font-mono text-xs" />
+            </div>
+          </section>
+        </div>
+      ) : null}
+    </div>
+  );
+}

@@ -1,17 +1,30 @@
 # focus-order-editor
 
-Add, edit, and preview focus order for mobile native app design, connected to a Figma design. The tool infers how VoiceOver and TalkBack would move through a screen, lets a designer correct that order and the spoken announcements, and exports SwiftUI and Jetpack Compose handoff.
+Preview and edit how VoiceOver and TalkBack would move through a mobile Figma frame, then copy SwiftUI, Jetpack Compose, and JSON handoff.
 
-A later next-step coach will tell designers who are new to native accessibility where to start on a screen.
+This first build is a web studio. A visitor enters a Figma personal access token, opens a frame or the sample screen, adjusts focus order and spoken fields, and exports the result. Edits stay in the browser until a later Figma plugin can save them back to the file.
 
-This repository currently holds the product architecture and the decisions that a later build should follow. Application code is not included yet.
+## Run locally
+
+```bash
+npm install
+npm run dev
+```
+
+The dev server listens on [http://127.0.0.1:4317](http://127.0.0.1:4317).
+
+## Use the studio
+
+1. On the landing page, enter a Figma personal access token with File content set to read-only. The info icon explains why the token is needed and where to generate it.
+2. To try the sample screen without a Figma token, enter `sample-preview`.
+3. Paste a Figma file or frame URL, or open the sample screen.
+4. Switch between VoiceOver and TalkBack, step through the focus stops, and edit order, grouping, label, value, hint, role, and heading.
+5. Copy the SwiftUI, Compose, or JSON export.
+
+The token is kept in an HTTP-only session cookie and is not written into drafts or exports. Browser speech is an approximation of device screen readers.
 
 ## Documents
 
-- [Architecture brief](docs/architecture.md): problem, default screen-reader behavior, functionalities, the next-step coach, dependencies, product directions, and limits.
-- [Decisions](docs/decisions.md): source of truth, first surface, export depth, the first guide cut, and the other choices locked before a build plan.
-- [First build plan](docs/build-plan.md): the web studio loop this repository will implement first.
-
-## What the first build should prove
-
-One loop on one mobile frame: connect Figma, infer focus order, edit that order, preview VoiceOver and TalkBack announcements, and export both code targets. The next-step coach, GitHub write-back, and device sample apps come after that loop.
+- [Architecture brief](docs/architecture.md)
+- [Decisions](docs/decisions.md)
+- [First build plan](docs/build-plan.md)
