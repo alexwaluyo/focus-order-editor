@@ -4,15 +4,17 @@ This plan covers the first web studio loop only. It follows [decisions.md](decis
 
 ## What this build proves
 
-A designer can open one mobile frame, see a likely VoiceOver and TalkBack order, change that order and the spoken fields, preview the result, and copy SwiftUI, Jetpack Compose, and a JSON spec.
+A visitor first lands on a page that asks for their Figma personal access token. After that, a designer can open one mobile frame, see a likely VoiceOver and TalkBack order, change that order and the spoken fields, preview the result, and copy SwiftUI, Jetpack Compose, and a JSON spec.
 
 Until the plugin exists, edits are drafts in the browser. The screen says they are not yet saved back to Figma.
 
 ## In scope
 
 - Next.js, TypeScript, Tailwind, and shadcn/ui web app.
+- A landing page that asks for the visitor’s Figma personal access token before the studio opens.
+- An info control on that landing page that explains why the token is needed and where to generate it.
 - Paste a Figma file or frame URL.
-- Read the frame through the Figma REST API with a personal access token that has `file_content:read`.
+- Read the frame through the Figma REST API with that personal access token. The token needs `file_content:read`.
 - Render the frame image and overlay numbered focus stops.
 - Infer an accessibility model from the node tree.
 - Edit include/hide, grouping, order, label, value, hint, role, and heading.
@@ -20,8 +22,8 @@ Until the plugin exists, edits are drafts in the browser. The screen says they a
 - Show uncertainty when a label, role, or order was guessed.
 - Export SwiftUI snippets, Jetpack Compose snippets, and `a11y/<screen>.json`.
 - Keep a local draft so a refresh does not lose edits.
-- Include a built-in sample frame so the loop can be tried before a Figma token is available.
-- Empty, loading, and error states for a missing URL, a bad token, a missing node, and a Figma render failure.
+- Include a built-in sample frame so the editor loop can be checked after a token has been accepted.
+- Empty, loading, and error states for a missing token, a rejected token, a missing URL, a missing node, and a Figma render failure.
 - Desktop and mobile layouts.
 
 ## Out of scope
@@ -32,11 +34,26 @@ Until the plugin exists, edits are drafts in the browser. The screen says they a
 - Database, accounts, and share links.
 - Device sample apps, contrast checks, web/ARIA export, and Android View/XML.
 
+## Landing page
+
+The first screen is a simple landing page. The visitor cannot open the studio until they provide a Figma personal access token.
+
+The page asks for the token in a password-style field, with a short label and a continue action. An info icon sits beside the field. The icon is a real button: it can be clicked, tapped, or activated from the keyboard, and it has an accessible name such as “Why a Figma personal access token is needed.”
+
+Activating the icon opens a short explanation:
+
+- Why: this app reads the visitor’s Figma file, including the layer tree and a picture of the frame. Figma allows that read only with the visitor’s own token. The token is used to read the file. It is not used to edit the design.
+- Where: in Figma, open the account menu, then Settings, then the Security tab. Under Personal access tokens, generate a new token with File content set to read-only. Figma shows the token once, so it has to be copied then.
+
+The explanation stays brief. It does not become a setup guide.
+
+After the token is accepted, the visitor can paste a Figma URL or open the sample frame. A rejected or expired token keeps them on the landing page with a clear error.
+
+The token is sent to the server and kept for the session. It is not placed in the page URL, the local draft, the exported JSON, or the code snippets. The landing page does not ask the visitor to paste the token into chat or store it in the repository.
+
 ## Figma connection
 
-The server reads `FIGMA_TOKEN` and calls Figma. The token stays on the server.
-
-If `FIGMA_TOKEN` is missing, the app opens the sample frame and explains that a live Figma URL needs a token with file content read access.
+The server uses the session token to call Figma. The token stays on the server.
 
 A pasted URL is parsed for the file key and optional node id. If the URL has no node id, the app lists top-level frames and lets the designer pick one.
 
@@ -76,6 +93,8 @@ The preview uses the same ordering functions the exporters use.
 
 ## Screens
 
+**Landing.** Ask for the Figma personal access token, with the info icon and its short explanation. Continue only after a token is accepted.
+
 **Start.** Paste a Figma URL, or open the sample frame. Explain that this preview is a rehearsal, and that a device check is still required.
 
 **Studio.** Frame image with numbered stops, platform switch for VoiceOver or TalkBack, stop list, and an editor for the selected stop. Previous and next move focus and update the caption. Speech is optional.
@@ -94,11 +113,14 @@ The sample is a small mobile screen: header, title, a card with image and text, 
 
 ## Verification
 
+- Landing page blocks the studio until a token is accepted. The info icon opens the why-and-where explanation by click, tap, and keyboard.
+- A rejected token stays on the landing page with an error.
 - Sample frame: infer, reorder, hide, group, preview both platforms, and export all three outputs.
 - Edit survives reload from the local draft.
 - Missing token, invalid URL, and Figma error each show a usable message.
-- A live Figma frame loads when `FIGMA_TOKEN` is set.
-- Desktop and mobile layouts both keep the frame, order, and editor usable.
+- A live Figma frame loads with the visitor’s accepted token.
+- The token does not appear in the draft, export, or URL.
+- Desktop and mobile layouts both keep the landing page, frame, order, and editor usable.
 
 ## After this build
 
