@@ -686,7 +686,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
           if (!open) setCopied(false);
         }}
       >
-        <DialogContent className="sm:max-w-2xl">
+        <DialogContent className="flex h-[min(40rem,calc(100vh-2rem))] flex-col overflow-hidden sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Code</DialogTitle>
             <DialogDescription>
@@ -713,7 +713,11 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               {copied ? "Copied" : "Copy"}
             </Button>
           </div>
-          <Textarea readOnly value={exportText} className="min-h-64 font-mono text-xs" />
+          <Textarea
+            readOnly
+            value={exportText}
+            className="h-full min-h-0 flex-1 resize-none overflow-y-auto font-mono text-xs [field-sizing:fixed]"
+          />
         </DialogContent>
       </Dialog>
     </div>
