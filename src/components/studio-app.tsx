@@ -15,24 +15,6 @@ import { Textarea } from "@/components/ui/textarea";
 
 type FrameChoice = { id: string; name: string; page: string };
 
-function markerLayout(stops: string[], model: ScreenModel, frameHeight: number) {
-  const originY = model.nodes[model.nodeId]?.bounds?.y ?? 0;
-  const height = frameHeight || model.height;
-  const minGap = 36;
-  const placed = stops.flatMap((id, index) => {
-    const bounds = model.nodes[id]?.bounds;
-    if (!bounds) return [];
-    return [{ id, index, top: ((bounds.y - originY + bounds.height / 2) / model.height) * height }];
-  });
-  placed.sort((a, b) => a.top - b.top);
-  let previous = -minGap;
-  for (const marker of placed) {
-    if (marker.top < previous + minGap) marker.top = previous + minGap;
-    previous = marker.top;
-  }
-  return placed;
-}
-
 function draftKey(model: ScreenModel) {
   return `foe-draft:${model.fileKey}:${model.nodeId}`;
 }
@@ -61,7 +43,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [speech, setSpeech] = useState(false);
   const [exportTab, setExportTab] = useState<"swift" | "compose" | "json">("swift");
-  const [frameHeight, setFrameHeight] = useState(0);
+  const [frameWidth, setFrameWidth] = useState(0);
 
   const stops = useMemo(() => (model ? orderedStops(model) : []), [model]);
   const active = model && activeId ? model.nodes[activeId] : null;
@@ -77,6 +59,16 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(utterance);
   }, [speech, active, platform]);
+
+  useEffect(() => {
+    function measure() {
+      const image = document.querySelector<HTMLImageElement>("[data-frame-preview]");
+      if (!image) return;
+      setFrameWidth(image.clientWidth);
+    }
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [model]);
 
   function applyModel(next: ScreenModel) {
     const restored = loadDraft(next);
@@ -232,48 +224,59 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
       {model ? (
         <div className="grid gap-6 lg:grid-cols-[minmax(0,22rem)_1fr]">
           <section className="rounded-2xl border border-border bg-card p-4">
-            <div className="mx-auto flex w-full max-w-[430px] items-stretch gap-2">
-              <div className="relative w-9 shrink-0">
-                {markerLayout(stops, model, frameHeight).map(({ id, index, top }) => {
-                  const node = model.nodes[id];
-                  if (!node) return null;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => selectStop(id)}
-                      className={`absolute left-0 flex size-8 -translate-y-1/2 items-center justify-center rounded-full border text-xs font-medium ${
-                        id === activeId
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-border bg-background text-foreground"
+            <div className="mx-auto w-full max-w-[420px] overflow-visible rounded-xl border border-border bg-muted p-4">
+              <div className="relative">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={model.imageUrl}
+                alt={`${model.name} frame`}
+                data-frame-preview
+                className="block h-auto w-full rounded-xl"
+                onLoad={(event) =>
+                  setFrameWidth(event.currentTarget.clientWidth)
+                }
+              />
+              {stops.map((id, index) => {
+                const node = model.nodes[id];
+                if (!node?.bounds) return null;
+                const originX = model.nodes[model.nodeId]?.bounds?.x ?? 0;
+                const originY = model.nodes[model.nodeId]?.bounds?.y ?? 0;
+                const left = ((node.bounds.x - originX) / model.width) * 100;
+                const top = ((node.bounds.y - originY) / model.height) * 100;
+                const width = (node.bounds.width / model.width) * 100;
+                const height = (node.bounds.height / model.height) * 100;
+                const badge = Math.max(20, Math.min(26, (frameWidth || 390) * 0.064));
+                const selected = id === activeId;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => selectStop(id)}
+                    className={`absolute rounded-md border-2 border-white ${
+                      selected
+                        ? "shadow-[0_0_0_3px_rgba(31,58,52,0.95)]"
+                        : "shadow-[0_0_0_1px_rgba(31,58,52,0.7)]"
+                    }`}
+                    style={{
+                      left: `calc(${left}% - 3px)`,
+                      top: `calc(${top}% - 3px)`,
+                      width: `calc(${width}% + 6px)`,
+                      height: `calc(${height}% + 6px)`,
+                    }}
+                    aria-label={`Focus stop ${index + 1}: ${node.ios.label}`}
+                    aria-pressed={selected}
+                  >
+                    <span
+                      className={`absolute left-0 top-0 flex -translate-x-[115%] -translate-y-1/2 items-center justify-center rounded-full font-medium ${
+                        selected ? "bg-primary text-primary-foreground" : "bg-background text-foreground ring-1 ring-[#1f3a34]"
                       }`}
-                      style={{ top: `${top}px` }}
-                      aria-label={`Focus stop ${index + 1}: ${node.ios.label}`}
+                      style={{ width: badge, height: badge, fontSize: badge * 0.48 }}
                     >
                       {index + 1}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="relative min-w-0 flex-1 overflow-hidden rounded-xl border border-border bg-muted">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={model.imageUrl}
-                  alt={`${model.name} frame`}
-                  className="block h-auto w-full"
-                  onLoad={(event) => setFrameHeight(event.currentTarget.clientHeight)}
-                />
-                {active?.bounds ? (
-                  <div
-                    className="pointer-events-none absolute rounded-md border-2 border-white shadow-[0_0_0_2px_rgba(31,58,52,0.9)]"
-                    style={{
-                      left: `${((active.bounds.x - (model.nodes[model.nodeId]?.bounds?.x ?? 0)) / model.width) * 100 - 1.5}%`,
-                      top: `${((active.bounds.y - (model.nodes[model.nodeId]?.bounds?.y ?? 0)) / model.height) * 100 - 0.6}%`,
-                      width: `${(active.bounds.width / model.width) * 100 + 3}%`,
-                      height: `${(active.bounds.height / model.height) * 100 + 1.2}%`,
-                    }}
-                  />
-                ) : null}
+                    </span>
+                  </button>
+                );
+              })}
               </div>
             </div>
           </section>
