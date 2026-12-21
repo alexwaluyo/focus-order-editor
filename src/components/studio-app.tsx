@@ -59,6 +59,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   const [frameWidth, setFrameWidth] = useState(0);
   const [editorOpen, setEditorOpen] = useState(true);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [workspaceReady, setWorkspaceReady] = useState(0);
 
   const stops = useMemo(() => (model ? orderedStops(model) : []), [model]);
   const active = model && activeId ? model.nodes[activeId] : null;
@@ -74,19 +75,38 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
       return;
     }
     const spokenId = active.id;
-    const utterance = new SpeechSynthesisUtterance(announcement(active, platform));
-    utterance.onstart = () => setSpeakingId(spokenId);
-    utterance.onend = () => setSpeakingId((current) => (current === spokenId ? null : current));
-    utterance.onerror = () => setSpeakingId((current) => (current === spokenId ? null : current));
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(utterance);
+    const text = announcement(active, platform);
+    let cancelled = false;
+
+    function speakCaption() {
+      if (cancelled) return;
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.onstart = () => setSpeakingId(spokenId);
+      utterance.onend = () => setSpeakingId((current) => (current === spokenId ? null : current));
+      utterance.onerror = () => setSpeakingId((current) => (current === spokenId ? null : current));
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(utterance);
+    }
+
+    if (window.speechSynthesis.getVoices().length === 0) {
+      window.speechSynthesis.addEventListener("voiceschanged", speakCaption, { once: true });
+    }
+    speakCaption();
+
     return () => {
+      cancelled = true;
+      window.speechSynthesis.removeEventListener("voiceschanged", speakCaption);
       window.speechSynthesis.cancel();
     };
   }, [speech, active, platform]);
 
   useEffect(() => {
-    if (!activeId) return;
+    if (!workspaceReady) return;
+    document.getElementById("studio-workspace")?.scrollIntoView({ block: "start" });
+  }, [workspaceReady]);
+
+  useEffect(() => {
+    if (!activeId || !window.matchMedia("(min-width: 1024px)").matches) return;
     document.querySelector(`[data-stop-id="${CSS.escape(activeId)}"]`)?.scrollIntoView({
       block: "nearest",
     });
@@ -107,6 +127,8 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     const nextStops = orderedStops(restored);
     setModel(restored);
     setActiveId(nextStops[0] ?? null);
+    setEditorOpen(true);
+    setWorkspaceReady((count) => count + 1);
     setFrames([]);
     setError("");
   }
@@ -167,9 +189,17 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     });
   }
 
-  function selectStop(id: string) {
+  function revealEditorOnSmallScreen() {
+    if (!window.matchMedia("(max-width: 1023px)").matches) return;
+    requestAnimationFrame(() => {
+      document.getElementById("element-editor")?.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  function selectStop(id: string, revealEditor = false) {
     setActiveId(id);
     setEditorOpen(true);
+    if (revealEditor) revealEditorOnSmallScreen();
   }
 
   function step(direction: -1 | 1) {
@@ -256,6 +286,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
 
       {model ? (
         <div
+          id="studio-workspace"
           className={`grid items-start gap-4 ${
             editorOpen && active
               ? "lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)_minmax(18rem,24rem)]"
@@ -372,9 +403,9 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                     <button
                       type="button"
                       data-stop-id={id}
-                      onClick={() => selectStop(id)}
+                      onClick={() => selectStop(id, true)}
                       aria-pressed={selected}
-                      className={`flex w-full flex-col gap-2 rounded-xl border px-3 py-3 text-left ${
+                      className={`flex w-full flex-col gap-2 rounded-xl border-2 px-3 py-3 text-left ${
                         selected ? "border-primary" : "border-border"
                       }`}
                     >
