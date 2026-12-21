@@ -20,6 +20,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -300,9 +307,37 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
         }`}
       >
           <section className="rounded-2xl border border-border bg-card p-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
-            <h2 className="mb-3 font-heading text-xl">Preview</h2>
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="font-heading text-xl">Preview</h2>
+              <Select
+                value={platform}
+                onValueChange={(value) => {
+                  if (value === "ios" || value === "android") setPlatform(value);
+                }}
+              >
+                <SelectTrigger aria-label="Screen reader platform" size="sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="end" alignItemWithTrigger={false}>
+                  <SelectItem value="ios">VoiceOver</SelectItem>
+                  <SelectItem value="android">TalkBack</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
             {model ? (
-            <div className="mx-auto w-full max-w-[420px] overflow-visible rounded-xl border border-border bg-muted p-4">
+            <div className="relative mx-auto w-full max-w-[420px] overflow-visible rounded-xl border border-border bg-muted p-4 pt-12">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="absolute top-2 right-2 z-10 border border-[#1f3a34] bg-white/95 text-[#1f3a34] hover:bg-white"
+                onClick={() => {
+                  setError("");
+                  setUrlError("");
+                  setLoadOpen(true);
+                }}
+              >
+                Load design
+              </Button>
               <div className="relative">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -358,10 +393,65 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               </div>
             </div>
             ) : (
-              <div className="rounded-xl border border-dashed border-border bg-muted px-4 py-10 text-center text-sm text-muted-foreground">
+              <div className="relative rounded-xl border border-dashed border-border bg-muted px-4 py-10 text-center text-sm text-muted-foreground">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="absolute top-2 right-2 border border-[#1f3a34] bg-white/95 text-[#1f3a34] hover:bg-white"
+                  onClick={() => {
+                    setError("");
+                    setUrlError("");
+                    setLoadOpen(true);
+                  }}
+                >
+                  Load design
+                </Button>
                 No frame loaded. Load a Figma design or open the sample screen.
               </div>
             )}
+            {model && active ? (
+              <div className="mt-3 rounded-xl border border-border bg-muted px-3 py-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2">
+                    <span className={`flex h-4 items-center ${speech && speakingId === active.id ? "text-primary" : "text-muted-foreground"}`}>
+                      <SoundWave speaking={Boolean(speech && speakingId === active.id)} />
+                    </span>
+                    <div>
+                      <p className="text-xs leading-4 text-muted-foreground">
+                        {platform === "ios" ? "VoiceOver" : "TalkBack"} caption
+                      </p>
+                      <p className="mt-1 text-sm">{announcement(active, platform)}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <label className="flex items-center gap-2 text-sm">
+                      <Switch
+                        checked={speech}
+                        onCheckedChange={(checked) => {
+                          setSpeech(Boolean(checked));
+                          if (!checked) {
+                            window.speechSynthesis.cancel();
+                            setSpeakingId(null);
+                          }
+                        }}
+                      />
+                      Speak
+                    </label>
+                    <Popover>
+                      <PopoverTrigger
+                        aria-label="About speak approximation"
+                        className="inline-flex size-8 items-center justify-center rounded-full border border-border bg-background text-foreground"
+                      >
+                        <Info className="size-4" />
+                      </PopoverTrigger>
+                      <PopoverContent side="bottom" align="end" className="w-72 p-3 text-sm leading-6">
+                        Browser speech is an approximation. It does not match device VoiceOver or TalkBack.
+                      </PopoverContent>
+                    </Popover>
+                  </div>
+                </div>
+              </div>
+            ) : null}
             {model ? (
             <div className="mt-3 flex flex-wrap gap-2">
               <Button variant="outline" onClick={() => step(-1)}>
@@ -377,23 +467,13 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                 Reset order
               </Button>
             </div>
-            ) : null}
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button
-                onClick={() => {
-                  setError("");
-                  setUrlError("");
-                  setLoadOpen(true);
-                }}
-              >
-                Load design
-              </Button>
-              {!model ? (
+            ) : (
+              <div className="mt-3">
                 <Button variant="secondary" onClick={openSample} disabled={loading}>
                   Open sample screen
                 </Button>
-              ) : null}
-            </div>
+              </div>
+            )}
             {sampleOnly ? (
               <p className="mt-3 text-sm text-muted-foreground">
                 sample-preview can open the sample screen. Enter a real Figma token to load a design.
@@ -409,53 +489,20 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
 
           {model ? (
           <section className="flex min-h-0 flex-col gap-3 lg:max-h-[calc(100vh-6rem)] lg:overflow-hidden">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant={platform === "ios" ? "default" : "outline"} onClick={() => setPlatform("ios")}>
-                VoiceOver
-              </Button>
-              <Button variant={platform === "android" ? "default" : "outline"} onClick={() => setPlatform("android")}>
-                TalkBack
-              </Button>
-              <div className="ml-auto flex items-center gap-2">
-                <label className="flex items-center gap-2 text-sm">
-                  <Switch
-                    checked={speech}
-                    onCheckedChange={(checked) => {
-                      setSpeech(Boolean(checked));
-                      if (!checked) {
-                        window.speechSynthesis.cancel();
-                        setSpeakingId(null);
-                      }
-                    }}
-                  />
-                  Speak approximation
-                </label>
-                <Popover>
-                  <PopoverTrigger
-                    aria-label="About speak approximation"
-                    className="inline-flex size-8 items-center justify-center rounded-full border border-border bg-background text-foreground"
-                  >
-                    <Info className="size-4" />
-                  </PopoverTrigger>
-                  <PopoverContent side="bottom" align="end" className="w-72 p-3 text-sm leading-6">
-                    Browser speech is an approximation. It does not match device VoiceOver or TalkBack.
-                  </PopoverContent>
-                </Popover>
-              </div>
-              {!editorOpen && active ? (
+            {!editorOpen && active ? (
+              <div className="flex justify-end">
                 <Button variant="outline" onClick={() => setEditorOpen(true)} aria-expanded={false} aria-controls="element-editor">
                   <PanelRightOpen />
                   Element editor
                 </Button>
-              ) : null}
-            </div>
+              </div>
+            ) : null}
 
             <ol className="grid gap-2 overflow-y-auto pr-1 lg:min-h-0 lg:flex-1">
               {stops.map((id, index) => {
                 const node = model.nodes[id];
                 if (!node) return null;
                 const selected = id === activeId;
-                const caption = announcement(node, platform);
                 return (
                   <li key={id}>
                     <div
@@ -495,26 +542,6 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                           Move later
                         </Button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => selectStop(id, true)}
-                        aria-pressed={selected}
-                        className="flex w-full items-start gap-2 rounded-lg bg-muted px-2 py-2 text-left"
-                      >
-                        <span
-                          className={`flex h-4 items-center ${
-                            selected && speech && speakingId === id ? "text-primary" : "text-muted-foreground"
-                          }`}
-                        >
-                          <SoundWave speaking={Boolean(speech && speakingId === id)} />
-                        </span>
-                        <span>
-                          <span className="block text-xs leading-4 text-muted-foreground">
-                            {platform === "ios" ? "VoiceOver" : "TalkBack"} caption
-                          </span>
-                          <span className="mt-0.5 block text-sm">{caption}</span>
-                        </span>
-                      </button>
                     </div>
                   </li>
                 );
