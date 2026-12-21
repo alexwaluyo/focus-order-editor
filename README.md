@@ -18,7 +18,7 @@ The dev server listens on [http://127.0.0.1:4317](http://127.0.0.1:4317).
 1. On the landing page, enter a Figma personal access token with File content set to read-only. The info icon explains why the token is needed and where to generate it.
 2. To try the sample screen without a Figma token, enter `sample-preview`.
 3. Paste a Figma file or frame URL, or open the sample screen.
-4. Switch between VoiceOver and TalkBack, step through the focus stops, and edit order, grouping, label, value, hint, role, and heading in the element editor. Each stop in the list shows its screen-reader caption.
+4. Switch between VoiceOver and TalkBack, step through the focus stops from the preview, reorder a stop from its list tile, and edit grouping, label, value, hint, role, and heading in the element editor. Each stop in the list shows its screen-reader caption.
 5. Copy the SwiftUI, Compose, or JSON export.
 
 The token is kept in an HTTP-only session cookie and is not written into drafts or exports. Browser speech is an approximation of device screen readers.

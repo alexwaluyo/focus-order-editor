@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { PanelRightClose, PanelRightOpen } from "lucide-react";
+import { ArrowDown, ArrowUp, Info, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { announcement } from "@/lib/a11y/announce";
 import { exportCompose, exportJson, exportSwift } from "@/lib/a11y/export";
 import { moveStop, orderedStops } from "@/lib/a11y/order";
@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -209,6 +210,13 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     if (next) selectStop(next);
   }
 
+  function moveListedStop(id: string, direction: -1 | 1) {
+    setModel((current) =>
+      current ? { ...current, sequence: moveStop(orderedStops(current), id, direction) } : current,
+    );
+    selectStop(id);
+  }
+
   const exportText = model
     ? exportTab === "swift"
       ? exportSwift(model)
@@ -294,6 +302,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
           }`}
         >
           <section className="rounded-2xl border border-border bg-card p-4 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
+            <h2 className="mb-3 font-heading text-xl">Preview</h2>
             <div className="mx-auto w-full max-w-[420px] overflow-visible rounded-xl border border-border bg-muted p-4">
               <div className="relative">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -349,6 +358,20 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               })}
               </div>
             </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button variant="outline" onClick={() => step(-1)}>
+                Previous
+              </Button>
+              <Button variant="outline" onClick={() => step(1)}>
+                Next
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => setModel((current) => (current ? { ...current, sequence: null } : current))}
+              >
+                Reset order
+              </Button>
+            </div>
           </section>
 
           <section className="flex min-h-0 flex-col gap-3 lg:max-h-[calc(100vh-2rem)] lg:overflow-hidden">
@@ -359,25 +382,32 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               <Button variant={platform === "android" ? "default" : "outline"} onClick={() => setPlatform("android")}>
                 TalkBack
               </Button>
-              <Button variant="outline" onClick={() => step(-1)}>
-                Previous
-              </Button>
-              <Button variant="outline" onClick={() => step(1)}>
-                Next
-              </Button>
-              <label className="ml-auto flex items-center gap-2 text-sm">
-                <Switch
-                  checked={speech}
-                  onCheckedChange={(checked) => {
-                    setSpeech(Boolean(checked));
-                    if (!checked) {
-                      window.speechSynthesis.cancel();
-                      setSpeakingId(null);
-                    }
-                  }}
-                />
-                Speak approximation
-              </label>
+              <div className="ml-auto flex items-center gap-2">
+                <label className="flex items-center gap-2 text-sm">
+                  <Switch
+                    checked={speech}
+                    onCheckedChange={(checked) => {
+                      setSpeech(Boolean(checked));
+                      if (!checked) {
+                        window.speechSynthesis.cancel();
+                        setSpeakingId(null);
+                      }
+                    }}
+                  />
+                  Speak approximation
+                </label>
+                <Popover>
+                  <PopoverTrigger
+                    aria-label="About speak approximation"
+                    className="inline-flex size-8 items-center justify-center rounded-full border border-border bg-background text-foreground"
+                  >
+                    <Info className="size-4" />
+                  </PopoverTrigger>
+                  <PopoverContent side="bottom" align="end" className="w-72 p-3 text-sm leading-6">
+                    Browser speech is an approximation. It does not match device VoiceOver or TalkBack.
+                  </PopoverContent>
+                </Popover>
+              </div>
               {!editorOpen && active ? (
                 <Button variant="outline" onClick={() => setEditorOpen(true)} aria-expanded={false} aria-controls="element-editor">
                   <PanelRightOpen />
@@ -385,12 +415,6 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                 </Button>
               ) : null}
             </div>
-
-            {speech ? (
-              <p className="text-sm text-muted-foreground">
-                Browser speech is an approximation. It does not match device VoiceOver or TalkBack.
-              </p>
-            ) : null}
 
             <ol className="grid gap-2 overflow-y-auto pr-1 lg:min-h-0 lg:flex-1">
               {stops.map((id, index) => {
@@ -400,36 +424,64 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                 const caption = announcement(node, platform);
                 return (
                   <li key={id}>
-                    <button
-                      type="button"
+                    <div
                       data-stop-id={id}
-                      onClick={() => selectStop(id, true)}
-                      aria-pressed={selected}
                       className={`flex w-full flex-col gap-2 rounded-xl border-2 px-3 py-3 text-left ${
                         selected ? "border-primary" : "border-border"
                       }`}
                     >
-                      <span className="flex items-start justify-between gap-2">
-                        <span>
-                          <span className="font-medium">
-                            {index + 1}. {platform === "ios" ? node.ios.label : node.android.contentDescription}
-                          </span>
-                          <span className="mt-1 block text-sm text-muted-foreground">{node.reason}</span>
+                      <button
+                        type="button"
+                        onClick={() => selectStop(id, true)}
+                        aria-pressed={selected}
+                        className="flex w-full items-start justify-between gap-2 text-left"
+                      >
+                        <span className="font-medium">
+                          {index + 1}. {platform === "ios" ? node.ios.label : node.android.contentDescription}
                         </span>
                         {node.confidence !== "high" ? <Badge variant="secondary">Guessed</Badge> : null}
-                      </span>
-                      <span className="flex items-start gap-2 rounded-lg bg-muted px-2 py-2">
-                        <span className={`mt-0.5 ${selected && speech && speakingId === id ? "text-primary" : "text-muted-foreground"}`}>
+                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={index === 0}
+                          onClick={() => moveListedStop(id, -1)}
+                        >
+                          <ArrowUp />
+                          Move earlier
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={index === stops.length - 1}
+                          onClick={() => moveListedStop(id, 1)}
+                        >
+                          <ArrowDown />
+                          Move later
+                        </Button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => selectStop(id, true)}
+                        aria-pressed={selected}
+                        className="flex w-full items-start gap-2 rounded-lg bg-muted px-2 py-2 text-left"
+                      >
+                        <span
+                          className={`flex h-4 items-center ${
+                            selected && speech && speakingId === id ? "text-primary" : "text-muted-foreground"
+                          }`}
+                        >
                           <SoundWave speaking={Boolean(speech && speakingId === id)} />
                         </span>
                         <span>
-                          <span className="block text-xs text-muted-foreground">
+                          <span className="block text-xs leading-4 text-muted-foreground">
                             {platform === "ios" ? "VoiceOver" : "TalkBack"} caption
                           </span>
                           <span className="mt-0.5 block text-sm">{caption}</span>
                         </span>
-                      </span>
-                    </button>
+                      </button>
+                    </div>
                   </li>
                 );
               })}
@@ -457,41 +509,6 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                   aria-label="Collapse element editor"
                 >
                   <PanelRightClose />
-                </Button>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    setModel((current) =>
-                      current
-                        ? { ...current, sequence: moveStop(orderedStops(current), active.id, -1) }
-                        : current,
-                    )
-                  }
-                >
-                  Move earlier
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    setModel((current) =>
-                      current
-                        ? { ...current, sequence: moveStop(orderedStops(current), active.id, 1) }
-                        : current,
-                    )
-                  }
-                >
-                  Move later
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    setModel((current) => (current ? { ...current, sequence: null } : current))
-                  }
-                >
-                  Reset order
                 </Button>
               </div>
 
