@@ -316,7 +316,9 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                 }}
               >
                 <SelectTrigger aria-label="Screen reader platform" size="sm">
-                  <SelectValue />
+                  <SelectValue>
+                    {(value) => (value === "android" ? "TalkBack" : "VoiceOver")}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent align="end" alignItemWithTrigger={false}>
                   <SelectItem value="ios">VoiceOver</SelectItem>
@@ -411,44 +413,42 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
             )}
             {model && active ? (
               <div className="mt-3 rounded-xl border border-border bg-muted px-3 py-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-2">
-                    <span className={`flex h-4 items-center ${speech && speakingId === active.id ? "text-primary" : "text-muted-foreground"}`}>
-                      <SoundWave speaking={Boolean(speech && speakingId === active.id)} />
-                    </span>
-                    <div>
-                      <p className="text-xs leading-4 text-muted-foreground">
-                        {platform === "ios" ? "VoiceOver" : "TalkBack"} caption
-                      </p>
-                      <p className="mt-1 text-sm">{announcement(active, platform)}</p>
-                    </div>
+                <div className="flex items-start gap-2">
+                  <span className={`flex h-4 items-center ${speech && speakingId === active.id ? "text-primary" : "text-muted-foreground"}`}>
+                    <SoundWave speaking={Boolean(speech && speakingId === active.id)} />
+                  </span>
+                  <div>
+                    <p className="text-xs leading-4 text-muted-foreground">
+                      {platform === "ios" ? "VoiceOver" : "TalkBack"} caption
+                    </p>
+                    <p className="mt-1 text-sm">{announcement(active, platform)}</p>
                   </div>
-                  <div className="flex items-center gap-1">
-                    <label className="flex items-center gap-2 text-sm">
-                      <Switch
-                        checked={speech}
-                        onCheckedChange={(checked) => {
-                          setSpeech(Boolean(checked));
-                          if (!checked) {
-                            window.speechSynthesis.cancel();
-                            setSpeakingId(null);
-                          }
-                        }}
-                      />
-                      Speak
-                    </label>
-                    <Popover>
-                      <PopoverTrigger
-                        aria-label="About speak approximation"
-                        className="inline-flex size-8 items-center justify-center rounded-full border border-border bg-background text-foreground"
-                      >
-                        <Info className="size-4" />
-                      </PopoverTrigger>
-                      <PopoverContent side="bottom" align="end" className="w-72 p-3 text-sm leading-6">
-                        Browser speech is an approximation. It does not match device VoiceOver or TalkBack.
-                      </PopoverContent>
-                    </Popover>
-                  </div>
+                </div>
+                <div className="mt-3 flex items-center justify-end gap-1">
+                  <label className="flex items-center gap-2 text-sm whitespace-nowrap">
+                    <Switch
+                      checked={speech}
+                      onCheckedChange={(checked) => {
+                        setSpeech(Boolean(checked));
+                        if (!checked) {
+                          window.speechSynthesis.cancel();
+                          setSpeakingId(null);
+                        }
+                      }}
+                    />
+                    Speak approximation
+                  </label>
+                  <Popover>
+                    <PopoverTrigger
+                      aria-label="About speak approximation"
+                      className="inline-flex size-8 items-center justify-center rounded-full border border-border bg-background text-foreground"
+                    >
+                      <Info className="size-4" />
+                    </PopoverTrigger>
+                    <PopoverContent side="bottom" align="end" className="w-72 p-3 text-sm leading-6">
+                      Browser speech is an approximation. It does not match device VoiceOver or TalkBack.
+                    </PopoverContent>
+                  </Popover>
                 </div>
               </div>
             ) : null}
