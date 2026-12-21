@@ -17,7 +17,7 @@ The dev server listens on [http://127.0.0.1:4317](http://127.0.0.1:4317).
 
 1. On the landing page, enter a Figma personal access token with File content set to read-only. The info icon explains why the token is needed and where to generate it.
 2. To try the sample screen without a Figma token, enter `sample-preview`.
-3. In the Preview panel, choose Load design and paste a Figma frame URL, or open the sample screen.
+3. On the empty Studio page, choose Load Figma design and paste a Figma frame URL, or open the sample screen. After a frame is open, Load design stays on the preview.
 4. Choose VoiceOver or TalkBack in the Preview panel, step through the focus stops, and read the current caption under the frame. Reorder a stop from its list tile, and edit grouping, label, value, hint, role, and heading in the element editor.
 5. Use Export in the top bar to copy the SwiftUI, Compose, or JSON handoff.
 
