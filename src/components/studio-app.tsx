@@ -297,11 +297,48 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
         </div>
       </header>
 
+      {!model ? (
+        <div className="flex flex-1 items-center justify-center px-4 py-6">
+          <section
+            aria-labelledby="studio-empty-heading"
+            className="flex w-full max-w-xl flex-col items-center gap-4 rounded-2xl border-2 border-dotted border-neutral-300 bg-neutral-100 px-6 py-16 text-center sm:px-10"
+          >
+            <h2 id="studio-empty-heading" className="sr-only">
+              Start the studio
+            </h2>
+            <Button
+              size="lg"
+              disabled={loading}
+              onClick={() => {
+                setError("");
+                setUrlError("");
+                setLoadOpen(true);
+              }}
+            >
+              Load Figma design
+            </Button>
+            <Button variant="link" onClick={openSample} disabled={loading}>
+              Open sample screen
+            </Button>
+            {sampleOnly ? (
+              <p className="text-sm text-muted-foreground">
+                sample-preview can open the sample screen. Enter a real Figma token to load a design.
+              </p>
+            ) : null}
+            {loading && !loadOpen ? <p className="text-sm">Loading…</p> : null}
+            {error && !loadOpen ? (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            ) : null}
+          </section>
+        </div>
+      ) : (
       <div className="mx-auto flex w-full max-w-[96rem] flex-1 flex-col gap-6 px-4 py-6">
       <div
         id="studio-workspace"
         className={`grid items-start gap-4 ${
-          model && editorOpen && active
+          editorOpen && active
             ? "lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)_minmax(18rem,24rem)]"
             : "lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]"
         }`}
@@ -326,7 +363,6 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                 </SelectContent>
               </Select>
             </div>
-            {model ? (
             <div className="relative mx-auto w-full max-w-[420px] overflow-visible rounded-xl border border-border bg-muted p-4 pt-12">
               <Button
                 variant="ghost"
@@ -394,24 +430,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               })}
               </div>
             </div>
-            ) : (
-              <div className="relative rounded-xl border border-dashed border-border bg-muted px-4 py-10 text-center text-sm text-muted-foreground">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="absolute top-2 right-2 border border-[#1f3a34] bg-white/95 text-[#1f3a34] hover:bg-white"
-                  onClick={() => {
-                    setError("");
-                    setUrlError("");
-                    setLoadOpen(true);
-                  }}
-                >
-                  Load design
-                </Button>
-                No frame loaded. Load a Figma design or open the sample screen.
-              </div>
-            )}
-            {model && active ? (
+            {active ? (
               <div className="mt-3 rounded-xl border border-border bg-muted px-3 py-3">
                 <div className="flex items-start gap-2">
                   <span className={`flex h-4 items-center ${speech && speakingId === active.id ? "text-primary" : "text-muted-foreground"}`}>
@@ -452,7 +471,6 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                 </div>
               </div>
             ) : null}
-            {model ? (
             <div className="mt-3 flex flex-wrap gap-2">
               <Button variant="outline" onClick={() => step(-1)}>
                 Previous
@@ -467,13 +485,6 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                 Reset order
               </Button>
             </div>
-            ) : (
-              <div className="mt-3">
-                <Button variant="secondary" onClick={openSample} disabled={loading}>
-                  Open sample screen
-                </Button>
-              </div>
-            )}
             {sampleOnly ? (
               <p className="mt-3 text-sm text-muted-foreground">
                 sample-preview can open the sample screen. Enter a real Figma token to load a design.
@@ -487,7 +498,6 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
             ) : null}
           </section>
 
-          {model ? (
           <section className="flex min-h-0 flex-col gap-3 lg:max-h-[calc(100vh-6rem)] lg:overflow-hidden">
             {!editorOpen && active ? (
               <div className="flex justify-end">
@@ -548,11 +558,6 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               })}
             </ol>
           </section>
-          ) : (
-            <section className="rounded-2xl border border-dashed border-border bg-card p-6 text-sm text-muted-foreground">
-              Load a Figma design or open the sample screen to review the accessible elements.
-            </section>
-          )}
 
           {editorOpen && active ? (
             <aside
@@ -658,6 +663,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
           ) : null}
         </div>
       </div>
+      )}
 
       <Dialog open={loadOpen} onOpenChange={setLoadOpen}>
         <DialogContent className="sm:max-w-lg" showCloseButton>
