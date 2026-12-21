@@ -9,6 +9,14 @@ import { moveStop, orderedStops } from "@/lib/a11y/order";
 import type { A11yNode, Platform, ScreenModel } from "@/lib/a11y/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -27,10 +35,37 @@ function SoundWave({ speaking }: { speaking: boolean }) {
   );
 }
 
-type FrameChoice = { id: string; name: string; page: string };
-
 function draftKey(model: ScreenModel) {
   return `foe-draft:${model.fileKey}:${model.nodeId}`;
+}
+
+function frameUrlError(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return "Paste a Figma frame URL.";
+
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return "Enter a full URL, starting with https://.";
+  }
+
+  if (url.hostname !== "figma.com" && url.hostname !== "www.figma.com") {
+    return "Use a figma.com link.";
+  }
+
+  const parts = url.pathname.split("/").filter(Boolean);
+  const kind = parts[0];
+  const fileKey = parts[1];
+  if (!fileKey || (kind !== "design" && kind !== "file" && kind !== "proto")) {
+    return "Use a Figma design, file, or prototype link.";
+  }
+
+  if (!url.searchParams.get("node-id")) {
+    return "Select the frame in Figma and copy a link that includes node-id.";
+  }
+
+  return null;
 }
 
 function loadDraft(model: ScreenModel): ScreenModel {
@@ -51,7 +86,6 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [frames, setFrames] = useState<FrameChoice[]>([]);
   const [model, setModel] = useState<ScreenModel | null>(null);
   const [platform, setPlatform] = useState<Platform>("ios");
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -61,6 +95,10 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   const [editorOpen, setEditorOpen] = useState(true);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [workspaceReady, setWorkspaceReady] = useState(0);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [loadOpen, setLoadOpen] = useState(false);
+  const [urlError, setUrlError] = useState("");
+  const [copied, setCopied] = useState(false);
 
   const stops = useMemo(() => (model ? orderedStops(model) : []), [model]);
   const active = model && activeId ? model.nodes[activeId] : null;
@@ -130,7 +168,6 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     setActiveId(nextStops[0] ?? null);
     setEditorOpen(true);
     setWorkspaceReady((count) => count + 1);
-    setFrames([]);
     setError("");
   }
 
@@ -143,7 +180,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "The sample screen could not be opened.");
       applyModel(body as ScreenModel);
-      setStatus("Sample screen. This is a rehearsal, not a device check.");
+      setStatus("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "The sample screen could not be opened.");
     } finally {
@@ -151,23 +188,28 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     }
   }
 
-  async function loadFigma(nodeId?: string) {
+  async function loadFigma() {
+    const formatError = frameUrlError(url);
+    if (formatError) {
+      setUrlError(formatError);
+      return;
+    }
+
     setLoading(true);
     setError("");
+    setUrlError("");
     setStatus("Reading the Figma frame…");
     try {
-      const params = new URLSearchParams({ url });
-      if (nodeId) params.set("nodeId", nodeId);
+      const params = new URLSearchParams({ url: url.trim() });
       const response = await fetch(`/api/figma?${params.toString()}`);
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "That Figma URL could not be loaded.");
       if (body.frames) {
-        setFrames(body.frames as FrameChoice[]);
-        setStatus(`Choose a frame from ${body.fileName}.`);
-        return;
+        throw new Error("That link opens a file, not a frame. Select the frame in Figma and copy its link.");
       }
       applyModel(body as ScreenModel);
-      setStatus("Local draft. These edits are not saved back to Figma yet.");
+      setLoadOpen(false);
+      setStatus("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "That Figma URL could not be loaded.");
     } finally {
@@ -226,83 +268,40 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     : "";
 
   return (
-    <div className="mx-auto flex w-full max-w-[96rem] flex-1 flex-col gap-6 px-4 py-6">
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-sm text-muted-foreground">Focus order editor</p>
-          <h1 className="font-heading text-3xl">Studio</h1>
+    <div className="flex min-h-full flex-1 flex-col">
+      <header className="sticky top-0 z-40 border-b border-border bg-background/95 backdrop-blur">
+        <div className="mx-auto flex w-full max-w-[96rem] items-center justify-between gap-3 px-4 py-3">
+          <h1 className="font-heading text-2xl">Studio</h1>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" onClick={() => setExportOpen(true)} disabled={!model}>
+              Export
+            </Button>
+            <Button
+              variant="outline"
+              onClick={async () => {
+                await fetch("/api/session", { method: "DELETE" });
+                router.push("/");
+                router.refresh();
+              }}
+            >
+              Use a different token
+            </Button>
+          </div>
         </div>
-        <Button
-          variant="outline"
-          onClick={async () => {
-            await fetch("/api/session", { method: "DELETE" });
-            router.push("/");
-            router.refresh();
-          }}
-        >
-          Use a different token
-        </Button>
       </header>
 
-      <section className="rounded-2xl border border-border bg-card p-4">
-        <p className="text-sm leading-6 text-muted-foreground">
-          This preview is a rehearsal. VoiceOver and TalkBack on a device remain the check that counts.
-          Edits stay in this browser until a Figma plugin can save them back to the file.
-        </p>
-        <div className="mt-4 flex flex-col gap-3 md:flex-row">
-          <Input
-            value={url}
-            onChange={(event) => setUrl(event.target.value)}
-            placeholder="https://www.figma.com/design/…"
-            aria-label="Figma file or frame URL"
-            disabled={sampleOnly}
-          />
-          <Button onClick={() => loadFigma()} disabled={loading || sampleOnly || url.trim().length === 0}>
-            Load frame
-          </Button>
-          <Button variant="secondary" onClick={openSample} disabled={loading}>
-            Open sample screen
-          </Button>
-        </div>
-        {sampleOnly ? (
-          <p className="mt-3 text-sm text-muted-foreground">
-            sample-preview can open the sample screen. Enter a real Figma token to load a file.
-          </p>
-        ) : null}
-        {loading ? <p className="mt-3 text-sm">Loading…</p> : null}
-        {status ? <p className="mt-3 text-sm text-muted-foreground">{status}</p> : null}
-        {error ? (
-          <p role="alert" className="mt-3 text-sm text-destructive">
-            {error}
-          </p>
-        ) : null}
-        {frames.length > 0 ? (
-          <ul className="mt-4 grid gap-2">
-            {frames.map((frame) => (
-              <li key={frame.id}>
-                <Button variant="outline" className="w-full justify-start" onClick={() => loadFigma(frame.id)}>
-                  {frame.page}: {frame.name}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {!model && !loading && frames.length === 0 ? (
-          <p className="mt-4 text-sm text-muted-foreground">Paste a frame URL, or open the sample screen to begin.</p>
-        ) : null}
-      </section>
-
-      {model ? (
-        <div
-          id="studio-workspace"
-          className={`grid items-start gap-4 ${
-            editorOpen && active
-              ? "lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)_minmax(18rem,24rem)]"
-              : "lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]"
-          }`}
-        >
-          <section className="rounded-2xl border border-border bg-card p-4 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
+      <div className="mx-auto flex w-full max-w-[96rem] flex-1 flex-col gap-6 px-4 py-6">
+      <div
+        id="studio-workspace"
+        className={`grid items-start gap-4 ${
+          model && editorOpen && active
+            ? "lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)_minmax(18rem,24rem)]"
+            : "lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]"
+        }`}
+      >
+          <section className="rounded-2xl border border-border bg-card p-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
             <h2 className="mb-3 font-heading text-xl">Preview</h2>
+            {model ? (
             <div className="mx-auto w-full max-w-[420px] overflow-visible rounded-xl border border-border bg-muted p-4">
               <div className="relative">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -358,6 +357,12 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               })}
               </div>
             </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-border bg-muted px-4 py-10 text-center text-sm text-muted-foreground">
+                No frame loaded. Load a Figma design or open the sample screen.
+              </div>
+            )}
+            {model ? (
             <div className="mt-3 flex flex-wrap gap-2">
               <Button variant="outline" onClick={() => step(-1)}>
                 Previous
@@ -372,9 +377,38 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                 Reset order
               </Button>
             </div>
+            ) : null}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button
+                onClick={() => {
+                  setError("");
+                  setUrlError("");
+                  setLoadOpen(true);
+                }}
+              >
+                Load design
+              </Button>
+              {!model ? (
+                <Button variant="secondary" onClick={openSample} disabled={loading}>
+                  Open sample screen
+                </Button>
+              ) : null}
+            </div>
+            {sampleOnly ? (
+              <p className="mt-3 text-sm text-muted-foreground">
+                sample-preview can open the sample screen. Enter a real Figma token to load a design.
+              </p>
+            ) : null}
+            {loading && !loadOpen ? <p className="mt-3 text-sm">Loading…</p> : null}
+            {error && !loadOpen ? (
+              <p role="alert" className="mt-3 text-sm text-destructive">
+                {error}
+              </p>
+            ) : null}
           </section>
 
-          <section className="flex min-h-0 flex-col gap-3 lg:max-h-[calc(100vh-2rem)] lg:overflow-hidden">
+          {model ? (
+          <section className="flex min-h-0 flex-col gap-3 lg:max-h-[calc(100vh-6rem)] lg:overflow-hidden">
             <div className="flex flex-wrap items-center gap-2">
               <Button variant={platform === "ios" ? "default" : "outline"} onClick={() => setPlatform("ios")}>
                 VoiceOver
@@ -487,11 +521,16 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               })}
             </ol>
           </section>
+          ) : (
+            <section className="rounded-2xl border border-dashed border-border bg-card p-6 text-sm text-muted-foreground">
+              Load a Figma design or open the sample screen to review the accessible elements.
+            </section>
+          )}
 
           {editorOpen && active ? (
             <aside
               id="element-editor"
-              className="grid gap-3 rounded-2xl border-2 border-primary bg-card p-4 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto"
+              className="grid gap-3 rounded-2xl border-2 border-primary bg-card p-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto"
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
@@ -591,10 +630,69 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
             </aside>
           ) : null}
         </div>
-      ) : null}
+      </div>
 
-      {model ? (
-        <div className="rounded-2xl border border-border bg-card p-4">
+      <Dialog open={loadOpen} onOpenChange={setLoadOpen}>
+        <DialogContent className="sm:max-w-lg" showCloseButton>
+          <DialogHeader>
+            <DialogTitle>Load design</DialogTitle>
+            <DialogDescription>
+              In Figma, select the frame you want to review. Copy the link from the address bar, or right-click the frame and choose Copy link. The link should include node-id.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            <Label htmlFor="figma-frame-url">Figma frame URL</Label>
+            <Input
+              id="figma-frame-url"
+              value={url}
+              onChange={(event) => {
+                setUrl(event.target.value);
+                if (urlError) setUrlError("");
+              }}
+              onBlur={() => {
+                if (url.trim()) setUrlError(frameUrlError(url) ?? "");
+              }}
+              placeholder="https://www.figma.com/design/…?node-id=…"
+              aria-invalid={Boolean(urlError)}
+              aria-describedby={urlError ? "figma-frame-url-error" : undefined}
+            />
+            {urlError ? (
+              <p id="figma-frame-url-error" role="alert" className="text-sm text-destructive">
+                {urlError}
+              </p>
+            ) : null}
+            {error ? (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            ) : null}
+            {loading ? <p className="text-sm text-muted-foreground">{status || "Loading…"}</p> : null}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setLoadOpen(false)} disabled={loading}>
+              Cancel
+            </Button>
+            <Button onClick={() => loadFigma()} disabled={loading}>
+              Load design
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={exportOpen}
+        onOpenChange={(open) => {
+          setExportOpen(open);
+          if (!open) setCopied(false);
+        }}
+      >
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Code</DialogTitle>
+            <DialogDescription>
+              Copy the SwiftUI, Compose, or JSON handoff for this frame.
+            </DialogDescription>
+          </DialogHeader>
           <div className="flex flex-wrap gap-2">
             <Button variant={exportTab === "swift" ? "default" : "outline"} onClick={() => setExportTab("swift")}>
               SwiftUI
@@ -609,14 +707,15 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               variant="secondary"
               onClick={async () => {
                 await navigator.clipboard.writeText(exportText);
+                setCopied(true);
               }}
             >
-              Copy
+              {copied ? "Copied" : "Copy"}
             </Button>
           </div>
-          <Textarea readOnly value={exportText} className="mt-3 min-h-40 font-mono text-xs" />
-        </div>
-      ) : null}
+          <Textarea readOnly value={exportText} className="min-h-64 font-mono text-xs" />
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
