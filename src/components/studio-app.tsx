@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { announcement } from "@/lib/a11y/announce";
 import { exportCompose, exportJson, exportSwift } from "@/lib/a11y/export";
 import { moveStop, orderedStops } from "@/lib/a11y/order";
@@ -12,6 +13,18 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+
+function SoundWave({ speaking }: { speaking: boolean }) {
+  return (
+    <span className={`soundwave ${speaking ? "is-speaking" : ""}`} aria-hidden="true">
+      <span />
+      <span />
+      <span />
+      <span />
+      <span />
+    </span>
+  );
+}
 
 type FrameChoice = { id: string; name: string; page: string };
 
@@ -44,6 +57,8 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   const [speech, setSpeech] = useState(false);
   const [exportTab, setExportTab] = useState<"swift" | "compose" | "json">("swift");
   const [frameWidth, setFrameWidth] = useState(0);
+  const [editorOpen, setEditorOpen] = useState(true);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
 
   const stops = useMemo(() => (model ? orderedStops(model) : []), [model]);
   const active = model && activeId ? model.nodes[activeId] : null;
@@ -54,11 +69,28 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   }, [model]);
 
   useEffect(() => {
-    if (!speech || !active) return;
+    if (!speech || !active) {
+      window.speechSynthesis.cancel();
+      return;
+    }
+    const spokenId = active.id;
     const utterance = new SpeechSynthesisUtterance(announcement(active, platform));
+    utterance.onstart = () => setSpeakingId(spokenId);
+    utterance.onend = () => setSpeakingId((current) => (current === spokenId ? null : current));
+    utterance.onerror = () => setSpeakingId((current) => (current === spokenId ? null : current));
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(utterance);
+    return () => {
+      window.speechSynthesis.cancel();
+    };
   }, [speech, active, platform]);
+
+  useEffect(() => {
+    if (!activeId) return;
+    document.querySelector(`[data-stop-id="${CSS.escape(activeId)}"]`)?.scrollIntoView({
+      block: "nearest",
+    });
+  }, [activeId]);
 
   useEffect(() => {
     function measure() {
@@ -137,13 +169,14 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
 
   function selectStop(id: string) {
     setActiveId(id);
+    setEditorOpen(true);
   }
 
   function step(direction: -1 | 1) {
     if (!activeId || stops.length === 0) return;
     const index = stops.indexOf(activeId);
     const next = stops[index + direction];
-    if (next) setActiveId(next);
+    if (next) selectStop(next);
   }
 
   const exportText = model
@@ -155,7 +188,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     : "";
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-4 py-6">
+    <div className="mx-auto flex w-full max-w-[96rem] flex-1 flex-col gap-6 px-4 py-6">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-sm text-muted-foreground">Focus order editor</p>
@@ -222,8 +255,14 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
       </section>
 
       {model ? (
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,22rem)_1fr]">
-          <section className="rounded-2xl border border-border bg-card p-4">
+        <div
+          className={`grid items-start gap-4 ${
+            editorOpen && active
+              ? "lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)_minmax(18rem,24rem)]"
+              : "lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]"
+          }`}
+        >
+          <section className="rounded-2xl border border-border bg-card p-4 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
             <div className="mx-auto w-full max-w-[420px] overflow-visible rounded-xl border border-border bg-muted p-4">
               <div className="relative">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -281,7 +320,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
             </div>
           </section>
 
-          <section className="flex flex-col gap-4">
+          <section className="flex min-h-0 flex-col gap-3 lg:max-h-[calc(100vh-2rem)] lg:overflow-hidden">
             <div className="flex flex-wrap items-center gap-2">
               <Button variant={platform === "ios" ? "default" : "outline"} onClick={() => setPlatform("ios")}>
                 VoiceOver
@@ -296,188 +335,238 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                 Next
               </Button>
               <label className="ml-auto flex items-center gap-2 text-sm">
-                <Switch checked={speech} onCheckedChange={setSpeech} />
+                <Switch
+                  checked={speech}
+                  onCheckedChange={(checked) => {
+                    setSpeech(Boolean(checked));
+                    if (!checked) {
+                      window.speechSynthesis.cancel();
+                      setSpeakingId(null);
+                    }
+                  }}
+                />
                 Speak approximation
               </label>
-            </div>
-
-            <div className="rounded-2xl border border-border bg-card p-4">
-              <p className="text-sm text-muted-foreground">
-                {platform === "ios" ? "VoiceOver" : "TalkBack"} caption
-              </p>
-              <p className="mt-2 text-lg">{active ? announcement(active, platform) : "No focus stop selected."}</p>
-              {speech ? (
-                <p className="mt-2 text-sm text-muted-foreground">
-                  Browser speech is an approximation. It does not match device VoiceOver or TalkBack.
-                </p>
+              {!editorOpen && active ? (
+                <Button variant="outline" onClick={() => setEditorOpen(true)} aria-expanded={false} aria-controls="element-editor">
+                  <PanelRightOpen />
+                  Element editor
+                </Button>
               ) : null}
             </div>
 
-            <ol className="grid gap-2">
+            {speech ? (
+              <p className="text-sm text-muted-foreground">
+                Browser speech is an approximation. It does not match device VoiceOver or TalkBack.
+              </p>
+            ) : null}
+
+            <ol className="grid gap-2 overflow-y-auto pr-1 lg:min-h-0 lg:flex-1">
               {stops.map((id, index) => {
                 const node = model.nodes[id];
                 if (!node) return null;
+                const selected = id === activeId;
+                const caption = announcement(node, platform);
                 return (
                   <li key={id}>
                     <button
                       type="button"
+                      data-stop-id={id}
                       onClick={() => selectStop(id)}
-                      className={`flex w-full items-start justify-between rounded-xl border px-3 py-2 text-left ${
-                        id === activeId ? "border-primary" : "border-border"
+                      aria-pressed={selected}
+                      className={`flex w-full flex-col gap-2 rounded-xl border px-3 py-3 text-left ${
+                        selected ? "border-primary" : "border-border"
                       }`}
                     >
-                      <span>
-                        <span className="font-medium">
-                          {index + 1}. {platform === "ios" ? node.ios.label : node.android.contentDescription}
+                      <span className="flex items-start justify-between gap-2">
+                        <span>
+                          <span className="font-medium">
+                            {index + 1}. {platform === "ios" ? node.ios.label : node.android.contentDescription}
+                          </span>
+                          <span className="mt-1 block text-sm text-muted-foreground">{node.reason}</span>
                         </span>
-                        <span className="mt-1 block text-sm text-muted-foreground">{node.reason}</span>
+                        {node.confidence !== "high" ? <Badge variant="secondary">Guessed</Badge> : null}
                       </span>
-                      {node.confidence !== "high" ? <Badge variant="secondary">Guessed</Badge> : null}
+                      <span className="flex items-start gap-2 rounded-lg bg-muted px-2 py-2">
+                        <span className={`mt-0.5 ${selected && speech && speakingId === id ? "text-primary" : "text-muted-foreground"}`}>
+                          <SoundWave speaking={Boolean(speech && speakingId === id)} />
+                        </span>
+                        <span>
+                          <span className="block text-xs text-muted-foreground">
+                            {platform === "ios" ? "VoiceOver" : "TalkBack"} caption
+                          </span>
+                          <span className="mt-0.5 block text-sm">{caption}</span>
+                        </span>
+                      </span>
                     </button>
                   </li>
                 );
               })}
             </ol>
+          </section>
 
-            {active ? (
-              <div className="grid gap-3 rounded-2xl border border-border bg-card p-4">
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="outline"
-                    onClick={() =>
-                      setModel((current) =>
-                        current
-                          ? { ...current, sequence: moveStop(orderedStops(current), active.id, -1) }
-                          : current,
-                      )
-                    }
-                  >
-                    Move earlier
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() =>
-                      setModel((current) =>
-                        current
-                          ? { ...current, sequence: moveStop(orderedStops(current), active.id, 1) }
-                          : current,
-                      )
-                    }
-                  >
-                    Move later
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() =>
-                      setModel((current) => (current ? { ...current, sequence: null } : current))
-                    }
-                  >
-                    Reset order
-                  </Button>
+          {editorOpen && active ? (
+            <aside
+              id="element-editor"
+              className="grid gap-3 rounded-2xl border-2 border-primary bg-card p-4 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-sm text-muted-foreground">Element editor</p>
+                  <h2 className="font-medium">
+                    {stops.indexOf(active.id) + 1}. {platform === "ios" ? active.ios.label : active.android.contentDescription}
+                  </h2>
                 </div>
-
-                <Label htmlFor="include">Include</Label>
-                <select
-                  id="include"
-                  className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
-                  value={active.include}
-                  onChange={(event) => updateNode(active.id, { include: event.target.value as A11yNode["include"] })}
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setEditorOpen(false)}
+                  aria-expanded={true}
+                  aria-controls="element-editor"
+                  aria-label="Collapse element editor"
                 >
-                  <option value="focusable">Focusable</option>
-                  <option value="hidden">Hidden</option>
-                  <option value="container">Container</option>
-                </select>
-
-                <Label htmlFor="children">Grouping</Label>
-                <select
-                  id="children"
-                  className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
-                  value={active.children}
-                  onChange={(event) => updateNode(active.id, { children: event.target.value as A11yNode["children"] })}
-                >
-                  <option value="contain">Keep children as separate stops</option>
-                  <option value="combine">Combine into one stop</option>
-                  <option value="ignore">Ignore children</option>
-                </select>
-
-                <Label htmlFor="label">Spoken label</Label>
-                <Input
-                  id="label"
-                  value={platform === "ios" ? active.ios.label : active.android.contentDescription}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    updateNode(active.id, {
-                      ios: { ...active.ios, label: value },
-                      android: { ...active.android, contentDescription: value },
-                    });
-                  }}
-                />
-
-                <Label htmlFor="value">Value or state</Label>
-                <Input
-                  id="value"
-                  value={platform === "ios" ? active.ios.value : active.android.state}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    updateNode(active.id, {
-                      ios: { ...active.ios, value },
-                      android: { ...active.android, state: value },
-                    });
-                  }}
-                />
-
-                <Label htmlFor="hint">VoiceOver hint</Label>
-                <Input
-                  id="hint"
-                  value={active.ios.hint}
-                  onChange={(event) => updateNode(active.id, { ios: { ...active.ios, hint: event.target.value } })}
-                />
-
-                <Label htmlFor="role">Role</Label>
-                <Input
-                  id="role"
-                  value={active.android.role}
-                  onChange={(event) =>
-                    updateNode(active.id, {
-                      android: { ...active.android, role: event.target.value },
-                      ios: { ...active.ios, traits: [event.target.value] },
-                    })
-                  }
-                />
-
-                <label className="flex items-center gap-2 text-sm">
-                  <Switch
-                    checked={active.heading}
-                    onCheckedChange={(checked) => updateNode(active.id, { heading: Boolean(checked) })}
-                  />
-                  Heading
-                </label>
+                  <PanelRightClose />
+                </Button>
               </div>
-            ) : null}
 
-            <div className="rounded-2xl border border-border bg-card p-4">
               <div className="flex flex-wrap gap-2">
-                <Button variant={exportTab === "swift" ? "default" : "outline"} onClick={() => setExportTab("swift")}>
-                  SwiftUI
-                </Button>
-                <Button variant={exportTab === "compose" ? "default" : "outline"} onClick={() => setExportTab("compose")}>
-                  Compose
-                </Button>
-                <Button variant={exportTab === "json" ? "default" : "outline"} onClick={() => setExportTab("json")}>
-                  JSON
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    setModel((current) =>
+                      current
+                        ? { ...current, sequence: moveStop(orderedStops(current), active.id, -1) }
+                        : current,
+                    )
+                  }
+                >
+                  Move earlier
                 </Button>
                 <Button
-                  variant="secondary"
-                  onClick={async () => {
-                    await navigator.clipboard.writeText(exportText);
-                  }}
+                  variant="outline"
+                  onClick={() =>
+                    setModel((current) =>
+                      current
+                        ? { ...current, sequence: moveStop(orderedStops(current), active.id, 1) }
+                        : current,
+                    )
+                  }
                 >
-                  Copy
+                  Move later
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    setModel((current) => (current ? { ...current, sequence: null } : current))
+                  }
+                >
+                  Reset order
                 </Button>
               </div>
-              <Textarea readOnly value={exportText} className="mt-3 min-h-56 font-mono text-xs" />
-            </div>
-          </section>
+
+              <Label htmlFor="include">Include</Label>
+              <select
+                id="include"
+                className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
+                value={active.include}
+                onChange={(event) => updateNode(active.id, { include: event.target.value as A11yNode["include"] })}
+              >
+                <option value="focusable">Focusable</option>
+                <option value="hidden">Hidden</option>
+                <option value="container">Container</option>
+              </select>
+
+              <Label htmlFor="children">Grouping</Label>
+              <select
+                id="children"
+                className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
+                value={active.children}
+                onChange={(event) => updateNode(active.id, { children: event.target.value as A11yNode["children"] })}
+              >
+                <option value="contain">Keep children as separate stops</option>
+                <option value="combine">Combine into one stop</option>
+                <option value="ignore">Ignore children</option>
+              </select>
+
+              <Label htmlFor="label">Spoken label</Label>
+              <Input
+                id="label"
+                value={platform === "ios" ? active.ios.label : active.android.contentDescription}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  updateNode(active.id, {
+                    ios: { ...active.ios, label: value },
+                    android: { ...active.android, contentDescription: value },
+                  });
+                }}
+              />
+
+              <Label htmlFor="value">Value or state</Label>
+              <Input
+                id="value"
+                value={platform === "ios" ? active.ios.value : active.android.state}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  updateNode(active.id, {
+                    ios: { ...active.ios, value },
+                    android: { ...active.android, state: value },
+                  });
+                }}
+              />
+
+              <Label htmlFor="hint">VoiceOver hint</Label>
+              <Input
+                id="hint"
+                value={active.ios.hint}
+                onChange={(event) => updateNode(active.id, { ios: { ...active.ios, hint: event.target.value } })}
+              />
+
+              <Label htmlFor="role">Role</Label>
+              <Input
+                id="role"
+                value={active.android.role}
+                onChange={(event) =>
+                  updateNode(active.id, {
+                    android: { ...active.android, role: event.target.value },
+                    ios: { ...active.ios, traits: [event.target.value] },
+                  })
+                }
+              />
+
+              <label className="flex items-center gap-2 text-sm">
+                <Switch
+                  checked={active.heading}
+                  onCheckedChange={(checked) => updateNode(active.id, { heading: Boolean(checked) })}
+                />
+                Heading
+              </label>
+            </aside>
+          ) : null}
+        </div>
+      ) : null}
+
+      {model ? (
+        <div className="rounded-2xl border border-border bg-card p-4">
+          <div className="flex flex-wrap gap-2">
+            <Button variant={exportTab === "swift" ? "default" : "outline"} onClick={() => setExportTab("swift")}>
+              SwiftUI
+            </Button>
+            <Button variant={exportTab === "compose" ? "default" : "outline"} onClick={() => setExportTab("compose")}>
+              Compose
+            </Button>
+            <Button variant={exportTab === "json" ? "default" : "outline"} onClick={() => setExportTab("json")}>
+              JSON
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={async () => {
+                await navigator.clipboard.writeText(exportText);
+              }}
+            >
+              Copy
+            </Button>
+          </div>
+          <Textarea readOnly value={exportText} className="mt-3 min-h-40 font-mono text-xs" />
         </div>
       ) : null}
     </div>
