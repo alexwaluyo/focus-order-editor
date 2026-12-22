@@ -7,6 +7,7 @@ import { selectionCaption } from "@/lib/a11y/announce";
 import { exportCompose, exportJson, exportSwift } from "@/lib/a11y/export";
 import {
   coerceGrouping,
+  combinedSpokenLabel,
   groupingLabel,
   groupingOptions,
   showHintField,
@@ -383,11 +384,14 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   }
 
   function changeGrouping(children: A11yNode["children"]) {
-    if (!active) return;
+    if (!active || !model) return;
+    const combined = children === "combine" && active.source === "inferred" ? combinedSpokenLabel(model, active.id) : "";
     updateNode(active.id, {
       children,
+      ios: combined ? { ...active.ios, label: combined } : active.ios,
       android: {
         ...active.android,
+        contentDescription: combined || active.android.contentDescription,
         traversalGroup: active.include === "container" || children === "contain",
       },
     });
@@ -765,11 +769,10 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="text-sm text-muted-foreground">Element editor</p>
-                  <h2 className="font-medium">
-                    {stopIndex >= 0
-                      ? `${stopIndex + 1}. ${platform === "ios" ? active.ios.label : active.android.contentDescription}`
-                      : active.name}
-                  </h2>
+                  <h2 className="font-medium">{active.name}</h2>
+                  {stopIndex >= 0 ? (
+                    <p className="text-sm text-muted-foreground">Stop {stopIndex + 1}</p>
+                  ) : null}
                   <div className="mt-2 flex flex-wrap gap-2">
                     {active.include === "hidden" ? <Badge variant="secondary">Hidden</Badge> : null}
                     {model && layerReachability(model, active.id) === "hidden-by-parent" ? (

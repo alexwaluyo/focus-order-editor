@@ -57,10 +57,20 @@ function LayerRow({
         >
           <span className="truncate font-medium">{node.name}</span>
           {reachability === "hidden" ? (
-            <Badge variant={selected ? "outline" : "secondary"}>Hidden</Badge>
+            <Badge
+              variant="secondary"
+              className={selected ? "border-primary-foreground/40 bg-primary-foreground text-primary" : undefined}
+            >
+              Hidden
+            </Badge>
           ) : null}
           {reachability === "hidden-by-parent" ? (
-            <Badge variant={selected ? "outline" : "secondary"}>Hidden by parent</Badge>
+            <Badge
+              variant="secondary"
+              className={selected ? "border-primary-foreground/40 bg-primary-foreground text-primary" : undefined}
+            >
+              Hidden by parent
+            </Badge>
           ) : null}
         </button>
       </div>

@@ -1,5 +1,5 @@
-import { isStop } from "@/lib/a11y/order";
-import type { A11yNode, ChildMode, Include, Platform } from "@/lib/a11y/types";
+import { findTreeNode } from "@/lib/a11y/order";
+import type { A11yNode, ChildMode, Include, Platform, ScreenModel, TreeNode } from "@/lib/a11y/types";
 
 const VALUE_ROLES = new Set(["toggle", "switch", "checkbox", "tab", "slider", "input", "text field"]);
 const HINT_ROLES = new Set(["button", "link"]);
@@ -22,10 +22,6 @@ export function groupingLabel(mode: ChildMode): string {
   return "Ignore children";
 }
 
-export function layerIsStop(node: A11yNode): boolean {
-  return isStop(node);
-}
-
 export function showValueField(node: A11yNode, platform: Platform): boolean {
   const role = node.android.role.trim().toLowerCase();
   const value = platform === "ios" ? node.ios.value : node.android.state;
@@ -42,4 +38,23 @@ export function coerceGrouping(include: Include, current: ChildMode, hasChildren
   const options = groupingOptions(include);
   if (options.includes(current)) return current;
   return defaultGrouping(include, hasChildren);
+}
+
+function collectLeafLabels(model: ScreenModel, tree: TreeNode, labels: string[]) {
+  const node = model.nodes[tree.id];
+  if (!node || node.include === "hidden") return;
+  if (tree.children.length === 0) {
+    const label = node.ios.label.trim();
+    if (label) labels.push(label);
+    return;
+  }
+  for (const child of tree.children) collectLeafLabels(model, child, labels);
+}
+
+export function combinedSpokenLabel(model: ScreenModel, id: string): string {
+  const tree = findTreeNode(model.tree, id);
+  if (!tree) return model.nodes[id]?.ios.label ?? "";
+  const labels: string[] = [];
+  for (const child of tree.children) collectLeafLabels(model, child, labels);
+  return labels.join(", ");
 }
