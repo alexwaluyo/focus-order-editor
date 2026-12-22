@@ -1,12 +1,27 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Info, PanelRightClose, PanelRightOpen } from "lucide-react";
-import { announcement } from "@/lib/a11y/announce";
+import { selectionCaption } from "@/lib/a11y/announce";
 import { exportCompose, exportJson, exportSwift } from "@/lib/a11y/export";
-import { moveStop, orderedStops } from "@/lib/a11y/order";
-import type { A11yNode, Platform, ScreenModel } from "@/lib/a11y/types";
+import {
+  coerceGrouping,
+  groupingLabel,
+  groupingOptions,
+  showHintField,
+  showValueField,
+} from "@/lib/a11y/fields";
+import {
+  collectTreeIds,
+  findTreeNode,
+  isStop,
+  layerReachability,
+  moveStop,
+  orderedStops,
+} from "@/lib/a11y/order";
+import type { A11yNode, Bounds, Platform, ScreenModel } from "@/lib/a11y/types";
+import { LayerTree } from "@/components/layer-tree";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,7 +43,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+
+type PreviewMode = "swipe" | "layers";
 
 function SoundWave({ speaking }: { speaking: boolean }) {
   return (
@@ -112,14 +130,51 @@ function loadDraft(model: ScreenModel): ScreenModel {
     if (!raw) return model;
     const saved = JSON.parse(raw) as ScreenModel;
     if (saved.fileKey !== model.fileKey || saved.nodeId !== model.nodeId) return model;
-    return { ...model, nodes: saved.nodes, sequence: saved.sequence };
+    const nodes = { ...model.nodes };
+    for (const [id, node] of Object.entries(saved.nodes ?? {})) {
+      if (nodes[id]) nodes[id] = node;
+    }
+    return { ...model, nodes, sequence: saved.sequence };
   } catch {
     return model;
   }
 }
 
+function overlayStyle(model: ScreenModel, bounds: Bounds) {
+  const originX = model.nodes[model.nodeId]?.bounds?.x ?? 0;
+  const originY = model.nodes[model.nodeId]?.bounds?.y ?? 0;
+  const left = ((bounds.x - originX) / model.width) * 100;
+  const top = ((bounds.y - originY) / model.height) * 100;
+  const width = (bounds.width / model.width) * 100;
+  const height = (bounds.height / model.height) * 100;
+  return {
+    left: `calc(${left}% - 3px)`,
+    top: `calc(${top}% - 3px)`,
+    width: `calc(${width}% + 6px)`,
+    height: `calc(${height}% + 6px)`,
+  };
+}
+
+function containsPoint(bounds: Bounds, x: number, y: number) {
+  return x >= bounds.x && x <= bounds.x + bounds.width && y >= bounds.y && y <= bounds.y + bounds.height;
+}
+
+function layersAtPoint(model: ScreenModel, x: number, y: number): string[] {
+  return collectTreeIds(model.tree)
+    .map((id) => model.nodes[id])
+    .filter((node): node is A11yNode => Boolean(node?.bounds && containsPoint(node.bounds, x, y)))
+    .sort((left, right) => {
+      const leftArea = (left.bounds?.width ?? 0) * (left.bounds?.height ?? 0);
+      const rightArea = (right.bounds?.width ?? 0) * (right.bounds?.height ?? 0);
+      return leftArea - rightArea;
+    })
+    .map((node) => node.id);
+}
+
 export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   const router = useRouter();
+  const imageRef = useRef<HTMLImageElement | null>(null);
+  const lastLayerClick = useRef<{ x: number; y: number; id: string } | null>(null);
   const [url, setUrl] = useState("");
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -137,9 +192,14 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   const [loadOpen, setLoadOpen] = useState(false);
   const [urlError, setUrlError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [previewMode, setPreviewMode] = useState<PreviewMode>("swipe");
+  const [middleTab, setMiddleTab] = useState("layers");
 
   const stops = useMemo(() => (model ? orderedStops(model) : []), [model]);
   const active = model && activeId ? model.nodes[activeId] : null;
+  const activeIsStop = Boolean(active && model && isStop(active) && layerReachability(model, active.id) === "reachable");
+  const activeHasChildren = Boolean(model && activeId && (findTreeNode(model.tree, activeId)?.children.length ?? 0) > 0);
+  const caption = model && active ? selectionCaption(model, active, platform) : "";
 
   useEffect(() => {
     if (!model) return;
@@ -147,12 +207,12 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   }, [model]);
 
   useEffect(() => {
-    if (!speech || !active) {
+    if (!speech || !active || !activeIsStop) {
       window.speechSynthesis.cancel();
       return;
     }
     const spokenId = active.id;
-    const text = announcement(active, platform);
+    const text = caption;
     let cancelled = false;
 
     function speakCaption() {
@@ -175,7 +235,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
       window.speechSynthesis.removeEventListener("voiceschanged", speakCaption);
       window.speechSynthesis.cancel();
     };
-  }, [speech, active, platform]);
+  }, [speech, active, activeIsStop, caption]);
 
   useEffect(() => {
     if (!workspaceReady) return;
@@ -187,7 +247,10 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     document.querySelector(`[data-stop-id="${CSS.escape(activeId)}"]`)?.scrollIntoView({
       block: "nearest",
     });
-  }, [activeId]);
+    document.querySelector(`[data-layer-id="${CSS.escape(activeId)}"]`)?.scrollIntoView({
+      block: "nearest",
+    });
+  }, [activeId, middleTab]);
 
   useEffect(() => {
     function measure() {
@@ -203,10 +266,11 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     const restored = loadDraft(next);
     const nextStops = orderedStops(restored);
     setModel(restored);
-    setActiveId(nextStops[0] ?? null);
+    setActiveId(nextStops[0] ?? restored.tree.id);
     setEditorOpen(true);
     setWorkspaceReady((count) => count + 1);
     setError("");
+    lastLayerClick.current = null;
   }
 
   async function openSample() {
@@ -277,24 +341,80 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     });
   }
 
-  function selectStop(id: string, revealEditor = false) {
+  function selectLayer(id: string, revealEditor = false) {
     setActiveId(id);
     setEditorOpen(true);
     if (revealEditor) revealEditorOnSmallScreen();
   }
 
   function step(direction: -1 | 1) {
-    if (!activeId || stops.length === 0) return;
+    if (stops.length === 0) return;
+    if (!activeId) {
+      selectLayer(stops[0]);
+      return;
+    }
     const index = stops.indexOf(activeId);
+    if (index < 0) {
+      selectLayer(direction === 1 ? stops[0] : stops[stops.length - 1]);
+      return;
+    }
     const next = stops[index + direction];
-    if (next) selectStop(next);
+    if (next) selectLayer(next);
   }
 
   function moveListedStop(id: string, direction: -1 | 1) {
     setModel((current) =>
       current ? { ...current, sequence: moveStop(orderedStops(current), id, direction) } : current,
     );
-    selectStop(id);
+    selectLayer(id);
+  }
+
+  function changeInclude(include: A11yNode["include"]) {
+    if (!active || !model) return;
+    const children = coerceGrouping(include, active.children, activeHasChildren);
+    updateNode(active.id, {
+      include,
+      children,
+      android: {
+        ...active.android,
+        traversalGroup: include === "container" || children === "contain",
+      },
+    });
+  }
+
+  function changeGrouping(children: A11yNode["children"]) {
+    if (!active) return;
+    updateNode(active.id, {
+      children,
+      android: {
+        ...active.android,
+        traversalGroup: active.include === "container" || children === "contain",
+      },
+    });
+  }
+
+  function onLayerCanvasClick(event: React.MouseEvent<HTMLButtonElement>) {
+    if (!model) return;
+    const image = imageRef.current;
+    if (!image) return;
+    const rect = image.getBoundingClientRect();
+    const originX = model.nodes[model.nodeId]?.bounds?.x ?? 0;
+    const originY = model.nodes[model.nodeId]?.bounds?.y ?? 0;
+    const x = ((event.clientX - rect.left) / rect.width) * model.width + originX;
+    const y = ((event.clientY - rect.top) / rect.height) * model.height + originY;
+    const hits = layersAtPoint(model, x, y);
+    if (hits.length === 0) {
+      selectLayer(model.tree.id, true);
+      return;
+    }
+
+    const previous = lastLayerClick.current;
+    const samePoint =
+      previous && Math.abs(previous.x - x) < 2 && Math.abs(previous.y - y) < 2 && hits.includes(previous.id);
+    const currentIndex = samePoint ? hits.indexOf(previous.id) : -1;
+    const nextId = hits[(currentIndex + 1) % hits.length] ?? hits[0];
+    lastLayerClick.current = { x, y, id: nextId };
+    selectLayer(nextId, true);
   }
 
   const exportText = model
@@ -304,6 +424,11 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
         ? exportCompose(model)
         : exportJson(model)
     : "";
+
+  const groupingChoices = active ? groupingOptions(active.include) : [];
+  const showGrouping = Boolean(active && active.include !== "hidden" && activeHasChildren && groupingChoices.length > 0);
+  const showSpoken = Boolean(active && activeIsStop);
+  const stopIndex = active ? stops.indexOf(active.id) : -1;
 
   return (
     <div className="flex min-h-full flex-1 flex-col">
@@ -377,22 +502,42 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
           <section className="flex flex-col rounded-2xl border border-border bg-card p-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-hidden">
             <div className="mb-3 flex items-center justify-between gap-3">
               <h2 className="font-heading text-xl">Preview</h2>
-              <Select
-                value={platform}
-                onValueChange={(value) => {
-                  if (value === "ios" || value === "android") setPlatform(value);
-                }}
-              >
-                <SelectTrigger aria-label="Screen reader platform" size="sm">
-                  <SelectValue>
-                    {(value) => (value === "android" ? "TalkBack" : "VoiceOver")}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent align="end" alignItemWithTrigger={false}>
-                  <SelectItem value="ios">VoiceOver</SelectItem>
-                  <SelectItem value="android">TalkBack</SelectItem>
-                </SelectContent>
-              </Select>
+              <div className="flex items-center gap-2">
+                <div className="flex rounded-lg border border-border p-0.5" role="group" aria-label="Preview mode">
+                  <Button
+                    variant={previewMode === "swipe" ? "default" : "ghost"}
+                    size="sm"
+                    aria-pressed={previewMode === "swipe"}
+                    onClick={() => setPreviewMode("swipe")}
+                  >
+                    Swipe
+                  </Button>
+                  <Button
+                    variant={previewMode === "layers" ? "default" : "ghost"}
+                    size="sm"
+                    aria-pressed={previewMode === "layers"}
+                    onClick={() => setPreviewMode("layers")}
+                  >
+                    Layers
+                  </Button>
+                </div>
+                <Select
+                  value={platform}
+                  onValueChange={(value) => {
+                    if (value === "ios" || value === "android") setPlatform(value);
+                  }}
+                >
+                  <SelectTrigger aria-label="Screen reader platform" size="sm">
+                    <SelectValue>
+                      {(value) => (value === "android" ? "TalkBack" : "VoiceOver")}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent align="end" alignItemWithTrigger={false}>
+                    <SelectItem value="ios">VoiceOver</SelectItem>
+                    <SelectItem value="android">TalkBack</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
             <div className="min-h-0 lg:flex-1 lg:overflow-y-auto">
             <div className="group relative mx-auto w-full overflow-visible rounded-xl border border-border bg-muted p-4 pt-12 pl-8">
@@ -412,6 +557,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               <div className="relative">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
+                ref={imageRef}
                 src={model.imageUrl}
                 alt={`${model.name} frame`}
                 data-frame-preview
@@ -423,30 +569,19 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               {stops.map((id, index) => {
                 const node = model.nodes[id];
                 if (!node?.bounds) return null;
-                const originX = model.nodes[model.nodeId]?.bounds?.x ?? 0;
-                const originY = model.nodes[model.nodeId]?.bounds?.y ?? 0;
-                const left = ((node.bounds.x - originX) / model.width) * 100;
-                const top = ((node.bounds.y - originY) / model.height) * 100;
-                const width = (node.bounds.width / model.width) * 100;
-                const height = (node.bounds.height / model.height) * 100;
                 const badge = Math.max(20, Math.min(26, (frameWidth || 390) * 0.064));
                 const selected = id === activeId;
                 return (
                   <button
                     key={id}
                     type="button"
-                    onClick={() => selectStop(id)}
+                    onClick={() => selectLayer(id)}
                     className={`absolute rounded-md border-2 border-white ${
                       selected
                         ? "shadow-[0_0_0_3px_rgba(31,58,52,0.95)]"
                         : "shadow-[0_0_0_1px_rgba(31,58,52,0.7)]"
-                    }`}
-                    style={{
-                      left: `calc(${left}% - 3px)`,
-                      top: `calc(${top}% - 3px)`,
-                      width: `calc(${width}% + 6px)`,
-                      height: `calc(${height}% + 6px)`,
-                    }}
+                    } ${previewMode === "layers" ? "pointer-events-none" : ""}`}
+                    style={overlayStyle(model, node.bounds)}
                     aria-label={`Focus stop ${index + 1}: ${node.ios.label}`}
                     aria-pressed={selected}
                   >
@@ -461,6 +596,21 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                   </button>
                 );
               })}
+              {active?.bounds && (!activeIsStop || previewMode === "layers") ? (
+                <div
+                  className="pointer-events-none absolute rounded-md border-2 border-dashed border-[#1f3a34] shadow-[0_0_0_3px_rgba(31,58,52,0.35)]"
+                  style={overlayStyle(model, active.bounds)}
+                  aria-hidden="true"
+                />
+              ) : null}
+              {previewMode === "layers" ? (
+                <button
+                  type="button"
+                  className="absolute inset-0 z-[1] cursor-crosshair rounded-xl"
+                  aria-label="Select a layer on the frame"
+                  onClick={onLayerCanvasClick}
+                />
+              ) : null}
               </div>
             </div>
             {sampleOnly ? (
@@ -510,7 +660,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                     </Popover>
                   </div>
                 </div>
-                <p className="mt-2 text-[16px] italic">{announcement(active, platform)}</p>
+                <p className="mt-2 text-[16px] italic">{caption}</p>
               </div>
             ) : null}
             <div className="mt-3 flex flex-wrap gap-2">
@@ -539,55 +689,72 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               </div>
             ) : null}
 
-            <ol className="grid gap-2 overflow-y-auto pr-1 lg:min-h-0 lg:flex-1">
-              {stops.map((id, index) => {
-                const node = model.nodes[id];
-                if (!node) return null;
-                const selected = id === activeId;
-                return (
-                  <li key={id}>
-                    <div
-                      data-stop-id={id}
-                      className={`flex w-full flex-col gap-2 rounded-xl border-2 px-3 py-3 text-left ${
-                        selected ? "border-primary" : "border-border"
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => selectStop(id, true)}
-                        aria-pressed={selected}
-                        className="flex w-full items-start justify-between gap-2 text-left"
-                      >
-                        <span className="font-medium">
-                          {index + 1}. {platform === "ios" ? node.ios.label : node.android.contentDescription}
-                        </span>
-                        {node.confidence !== "high" ? <Badge variant="secondary">Guessed</Badge> : null}
-                      </button>
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={index === 0}
-                          onClick={() => moveListedStop(id, -1)}
+            <Tabs
+              value={middleTab}
+              onValueChange={(value) => {
+                if (value === "layers" || value === "stops") setMiddleTab(value);
+              }}
+              className="min-h-0 lg:flex-1"
+            >
+              <TabsList aria-label="Studio lists">
+                <TabsTrigger value="layers">Layers</TabsTrigger>
+                <TabsTrigger value="stops">Stops</TabsTrigger>
+              </TabsList>
+              <TabsContent value="layers" className="min-h-0 overflow-hidden">
+                <LayerTree model={model} activeId={activeId} onSelect={(id) => selectLayer(id, true)} />
+              </TabsContent>
+              <TabsContent value="stops" className="min-h-0 overflow-hidden">
+                <ol className="grid gap-2 overflow-y-auto pr-1 lg:min-h-0 lg:flex-1">
+                  {stops.map((id, index) => {
+                    const node = model.nodes[id];
+                    if (!node) return null;
+                    const selected = id === activeId;
+                    return (
+                      <li key={id}>
+                        <div
+                          data-stop-id={id}
+                          className={`flex w-full flex-col gap-2 rounded-xl border-2 px-3 py-3 text-left ${
+                            selected ? "border-primary" : "border-border"
+                          }`}
                         >
-                          <ArrowUp />
-                          Move earlier
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={index === stops.length - 1}
-                          onClick={() => moveListedStop(id, 1)}
-                        >
-                          <ArrowDown />
-                          Move later
-                        </Button>
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
+                          <button
+                            type="button"
+                            onClick={() => selectLayer(id, true)}
+                            aria-pressed={selected}
+                            className="flex w-full items-start justify-between gap-2 text-left"
+                          >
+                            <span className="font-medium">
+                              {index + 1}. {platform === "ios" ? node.ios.label : node.android.contentDescription}
+                            </span>
+                            {node.confidence !== "high" ? <Badge variant="secondary">Guessed</Badge> : null}
+                          </button>
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={index === 0}
+                              onClick={() => moveListedStop(id, -1)}
+                            >
+                              <ArrowUp />
+                              Move earlier
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={index === stops.length - 1}
+                              onClick={() => moveListedStop(id, 1)}
+                            >
+                              <ArrowDown />
+                              Move later
+                            </Button>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </TabsContent>
+            </Tabs>
           </section>
 
           {editorOpen && active ? (
@@ -599,8 +766,17 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                 <div>
                   <p className="text-sm text-muted-foreground">Element editor</p>
                   <h2 className="font-medium">
-                    {stops.indexOf(active.id) + 1}. {platform === "ios" ? active.ios.label : active.android.contentDescription}
+                    {stopIndex >= 0
+                      ? `${stopIndex + 1}. ${platform === "ios" ? active.ios.label : active.android.contentDescription}`
+                      : active.name}
                   </h2>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {active.include === "hidden" ? <Badge variant="secondary">Hidden</Badge> : null}
+                    {model && layerReachability(model, active.id) === "hidden-by-parent" ? (
+                      <Badge variant="secondary">Hidden by parent</Badge>
+                    ) : null}
+                    {active.confidence !== "high" ? <Badge variant="secondary">Guessed</Badge> : null}
+                  </div>
                 </div>
                 <Button
                   variant="ghost"
@@ -619,77 +795,95 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                 id="include"
                 className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
                 value={active.include}
-                onChange={(event) => updateNode(active.id, { include: event.target.value as A11yNode["include"] })}
+                onChange={(event) => changeInclude(event.target.value as A11yNode["include"])}
               >
                 <option value="focusable">Focusable</option>
                 <option value="hidden">Hidden</option>
                 <option value="container">Container</option>
               </select>
 
-              <Label htmlFor="children">Grouping</Label>
-              <select
-                id="children"
-                className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
-                value={active.children}
-                onChange={(event) => updateNode(active.id, { children: event.target.value as A11yNode["children"] })}
-              >
-                <option value="contain">Keep children as separate stops</option>
-                <option value="combine">Combine into one stop</option>
-                <option value="ignore">Ignore children</option>
-              </select>
+              {showGrouping ? (
+                <>
+                  <Label htmlFor="children">Grouping</Label>
+                  <select
+                    id="children"
+                    className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
+                    value={groupingChoices.includes(active.children) ? active.children : groupingChoices[0]}
+                    onChange={(event) => changeGrouping(event.target.value as A11yNode["children"])}
+                  >
+                    {groupingChoices.map((mode) => (
+                      <option key={mode} value={mode}>
+                        {groupingLabel(mode)}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : null}
 
-              <Label htmlFor="label">Spoken label</Label>
-              <Input
-                id="label"
-                value={platform === "ios" ? active.ios.label : active.android.contentDescription}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  updateNode(active.id, {
-                    ios: { ...active.ios, label: value },
-                    android: { ...active.android, contentDescription: value },
-                  });
-                }}
-              />
+              {showSpoken ? (
+                <>
+                  <Label htmlFor="label">Spoken label</Label>
+                  <Input
+                    id="label"
+                    value={platform === "ios" ? active.ios.label : active.android.contentDescription}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      updateNode(active.id, {
+                        ios: { ...active.ios, label: value },
+                        android: { ...active.android, contentDescription: value },
+                      });
+                    }}
+                  />
 
-              <Label htmlFor="value">Value or state</Label>
-              <Input
-                id="value"
-                value={platform === "ios" ? active.ios.value : active.android.state}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  updateNode(active.id, {
-                    ios: { ...active.ios, value },
-                    android: { ...active.android, state: value },
-                  });
-                }}
-              />
+                  {showValueField(active, platform) ? (
+                    <>
+                      <Label htmlFor="value">Value or state</Label>
+                      <Input
+                        id="value"
+                        value={platform === "ios" ? active.ios.value : active.android.state}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          updateNode(active.id, {
+                            ios: { ...active.ios, value },
+                            android: { ...active.android, state: value },
+                          });
+                        }}
+                      />
+                    </>
+                  ) : null}
 
-              <Label htmlFor="hint">VoiceOver hint</Label>
-              <Input
-                id="hint"
-                value={active.ios.hint}
-                onChange={(event) => updateNode(active.id, { ios: { ...active.ios, hint: event.target.value } })}
-              />
+                  {showHintField(active, platform) ? (
+                    <>
+                      <Label htmlFor="hint">VoiceOver hint</Label>
+                      <Input
+                        id="hint"
+                        value={active.ios.hint}
+                        onChange={(event) => updateNode(active.id, { ios: { ...active.ios, hint: event.target.value } })}
+                      />
+                    </>
+                  ) : null}
 
-              <Label htmlFor="role">Role</Label>
-              <Input
-                id="role"
-                value={active.android.role}
-                onChange={(event) =>
-                  updateNode(active.id, {
-                    android: { ...active.android, role: event.target.value },
-                    ios: { ...active.ios, traits: [event.target.value] },
-                  })
-                }
-              />
+                  <Label htmlFor="role">Role</Label>
+                  <Input
+                    id="role"
+                    value={active.android.role}
+                    onChange={(event) =>
+                      updateNode(active.id, {
+                        android: { ...active.android, role: event.target.value },
+                        ios: { ...active.ios, traits: [event.target.value] },
+                      })
+                    }
+                  />
 
-              <label className="flex items-center gap-2 text-sm">
-                <Switch
-                  checked={active.heading}
-                  onCheckedChange={(checked) => updateNode(active.id, { heading: Boolean(checked) })}
-                />
-                Heading
-              </label>
+                  <label className="flex items-center gap-2 text-sm">
+                    <Switch
+                      checked={active.heading}
+                      onCheckedChange={(checked) => updateNode(active.id, { heading: Boolean(checked) })}
+                    />
+                    Heading
+                  </label>
+                </>
+              ) : null}
             </aside>
           ) : null}
         </div>
