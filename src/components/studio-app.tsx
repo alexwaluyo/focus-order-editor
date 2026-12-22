@@ -42,6 +42,37 @@ function SoundWave({ speaking }: { speaking: boolean }) {
   );
 }
 
+function VoiceSwitch({
+  checked,
+  onCheckedChange,
+}: {
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={checked ? "Voice: On" : "Voice: Off"}
+      onClick={() => onCheckedChange(!checked)}
+      className={`relative inline-flex h-7 w-[7.75rem] shrink-0 items-center rounded-full px-1 text-[11px] font-medium transition-colors ${
+        checked ? "bg-primary text-primary-foreground" : "bg-input text-foreground"
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        className={`absolute top-0.5 size-6 rounded-full bg-background shadow-sm transition-[left] ${
+          checked ? "left-[calc(100%-1.625rem)]" : "left-0.5"
+        }`}
+      />
+      <span className={`relative z-10 w-full ${checked ? "pr-7 text-left pl-2" : "pl-7 text-right pr-2"}`}>
+        {checked ? "Voice: On" : "Voice: Off"}
+      </span>
+    </button>
+  );
+}
+
 function draftKey(model: ScreenModel) {
   return `foe-draft:${model.fileKey}:${model.nodeId}`;
 }
@@ -334,16 +365,16 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
           </section>
         </div>
       ) : (
-      <div className="mx-auto flex w-full max-w-[96rem] flex-1 flex-col gap-6 px-4 py-6">
+      <div className="flex w-full flex-1 flex-col gap-6 px-4 py-6">
       <div
         id="studio-workspace"
         className={`grid items-start gap-4 ${
           editorOpen && active
-            ? "lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)_minmax(18rem,24rem)]"
-            : "lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]"
+            ? "lg:grid-cols-3"
+            : "lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"
         }`}
       >
-          <section className="rounded-2xl border border-border bg-card p-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
+          <section className="flex flex-col rounded-2xl border border-border bg-card p-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-hidden">
             <div className="mb-3 flex items-center justify-between gap-3">
               <h2 className="font-heading text-xl">Preview</h2>
               <Select
@@ -363,11 +394,13 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                 </SelectContent>
               </Select>
             </div>
-            <div className="relative mx-auto w-full max-w-[420px] overflow-visible rounded-xl border border-border bg-muted p-4 pt-12">
+            <div className="min-h-0 lg:flex-1 lg:overflow-y-auto">
+            <div className="group relative mx-auto w-full overflow-visible rounded-xl border border-border bg-muted p-4 pt-12 pl-8">
               <Button
                 variant="ghost"
                 size="sm"
-                className="absolute top-2 right-2 z-10 border border-[#1f3a34] bg-white/95 text-[#1f3a34] hover:bg-white"
+                data-load-design
+                className="absolute top-2 right-2 z-10 border border-[#1f3a34] bg-white/95 text-[#1f3a34] opacity-0 pointer-events-none hover:bg-white group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
                 onClick={() => {
                   setError("");
                   setUrlError("");
@@ -430,45 +463,54 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               })}
               </div>
             </div>
+            {sampleOnly ? (
+              <p className="mt-3 text-sm text-muted-foreground">
+                sample-preview can open the sample screen. Enter a real Figma token to load a design.
+              </p>
+            ) : null}
+            {loading && !loadOpen ? <p className="mt-3 text-sm">Loading…</p> : null}
+            {error && !loadOpen ? (
+              <p role="alert" className="mt-3 text-sm text-destructive">
+                {error}
+              </p>
+            ) : null}
+            </div>
             {active ? (
               <div className="mt-3 rounded-xl border border-border bg-muted px-3 py-3">
-                <div className="flex items-start gap-2">
-                  <span className={`flex h-4 items-center ${speech && speakingId === active.id ? "text-primary" : "text-muted-foreground"}`}>
-                    <SoundWave speaking={Boolean(speech && speakingId === active.id)} />
-                  </span>
-                  <div>
-                    <p className="text-xs leading-4 text-muted-foreground">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className={`flex h-4 items-center ${speech && speakingId === active.id ? "text-primary" : "text-muted-foreground"}`}>
+                      <SoundWave speaking={Boolean(speech && speakingId === active.id)} />
+                    </span>
+                    <p className="whitespace-nowrap text-[14px] leading-none text-muted-foreground">
                       {platform === "ios" ? "VoiceOver" : "TalkBack"} caption
                     </p>
-                    <p className="mt-1 text-sm">{announcement(active, platform)}</p>
                   </div>
-                </div>
-                <div className="mt-3 flex items-center justify-end gap-1">
-                  <label className="flex items-center gap-2 text-sm whitespace-nowrap">
-                    <Switch
+                  <div className="flex items-center gap-1">
+                    <VoiceSwitch
                       checked={speech}
                       onCheckedChange={(checked) => {
-                        setSpeech(Boolean(checked));
+                        setSpeech(checked);
                         if (!checked) {
                           window.speechSynthesis.cancel();
                           setSpeakingId(null);
                         }
                       }}
                     />
-                    Speak approximation
-                  </label>
-                  <Popover>
-                    <PopoverTrigger
-                      aria-label="About speak approximation"
-                      className="inline-flex size-8 items-center justify-center rounded-full border border-border bg-background text-foreground"
-                    >
-                      <Info className="size-4" />
-                    </PopoverTrigger>
-                    <PopoverContent side="bottom" align="end" className="w-72 p-3 text-sm leading-6">
-                      Browser speech is an approximation. It does not match device VoiceOver or TalkBack.
-                    </PopoverContent>
-                  </Popover>
+                    <Popover>
+                      <PopoverTrigger
+                        aria-label="About speak approximation"
+                        className="inline-flex size-8 items-center justify-center text-foreground"
+                      >
+                        <Info className="size-4" />
+                      </PopoverTrigger>
+                      <PopoverContent side="bottom" align="end" className="w-72 p-3 text-sm leading-6">
+                        Browser speech is an approximation. It does not match device VoiceOver or TalkBack.
+                      </PopoverContent>
+                    </Popover>
+                  </div>
                 </div>
+                <p className="mt-2 text-[16px] italic">{announcement(active, platform)}</p>
               </div>
             ) : null}
             <div className="mt-3 flex flex-wrap gap-2">
@@ -485,17 +527,6 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                 Reset order
               </Button>
             </div>
-            {sampleOnly ? (
-              <p className="mt-3 text-sm text-muted-foreground">
-                sample-preview can open the sample screen. Enter a real Figma token to load a design.
-              </p>
-            ) : null}
-            {loading && !loadOpen ? <p className="mt-3 text-sm">Loading…</p> : null}
-            {error && !loadOpen ? (
-              <p role="alert" className="mt-3 text-sm text-destructive">
-                {error}
-              </p>
-            ) : null}
           </section>
 
           <section className="flex min-h-0 flex-col gap-3 lg:max-h-[calc(100vh-6rem)] lg:overflow-hidden">
@@ -665,7 +696,17 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
       </div>
       )}
 
-      <Dialog open={loadOpen} onOpenChange={setLoadOpen}>
+      <Dialog
+        open={loadOpen}
+        onOpenChange={(open) => {
+          setLoadOpen(open);
+          if (!open) {
+            requestAnimationFrame(() => {
+              document.querySelector<HTMLButtonElement>("[data-load-design]")?.blur();
+            });
+          }
+        }}
+      >
         <DialogContent className="sm:max-w-lg" showCloseButton>
           <DialogHeader>
             <DialogTitle>Load design</DialogTitle>
