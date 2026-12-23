@@ -17,12 +17,12 @@ import {
   collectTreeIds,
   findTreeNode,
   isStop,
+  layerPath,
   layerReachability,
   moveStop,
   orderedStops,
 } from "@/lib/a11y/order";
 import type { A11yNode, Bounds, Platform, ScreenModel } from "@/lib/a11y/types";
-import { LayerTree } from "@/components/layer-tree";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -44,10 +44,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-
-type PreviewMode = "swipe" | "layers";
 
 function SoundWave({ speaking }: { speaking: boolean }) {
   return (
@@ -172,10 +169,34 @@ function layersAtPoint(model: ScreenModel, x: number, y: number): string[] {
     .map((node) => node.id);
 }
 
+function stopsAtPoint(model: ScreenModel, stopIds: string[], x: number, y: number): string[] {
+  return stopIds
+    .map((id) => model.nodes[id])
+    .filter((node): node is A11yNode => Boolean(node?.bounds && containsPoint(node.bounds, x, y)))
+    .sort((left, right) => {
+      const leftArea = (left.bounds?.width ?? 0) * (left.bounds?.height ?? 0);
+      const rightArea = (right.bounds?.width ?? 0) * (right.bounds?.height ?? 0);
+      return leftArea - rightArea;
+    })
+    .map((node) => node.id);
+}
+
+function framePoint(model: ScreenModel, image: HTMLImageElement, clientX: number, clientY: number) {
+  const rect = image.getBoundingClientRect();
+  const originX = model.nodes[model.nodeId]?.bounds?.x ?? 0;
+  const originY = model.nodes[model.nodeId]?.bounds?.y ?? 0;
+  return {
+    x: ((clientX - rect.left) / rect.width) * model.width + originX,
+    y: ((clientY - rect.top) / rect.height) * model.height + originY,
+  };
+}
+
 export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   const router = useRouter();
   const imageRef = useRef<HTMLImageElement | null>(null);
   const lastLayerClick = useRef<{ x: number; y: number; id: string } | null>(null);
+  const longPressTimer = useRef<number | null>(null);
+  const longPressTriggered = useRef(false);
   const [url, setUrl] = useState("");
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -193,8 +214,6 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   const [loadOpen, setLoadOpen] = useState(false);
   const [urlError, setUrlError] = useState("");
   const [copied, setCopied] = useState(false);
-  const [previewMode, setPreviewMode] = useState<PreviewMode>("swipe");
-  const [middleTab, setMiddleTab] = useState("layers");
 
   const stops = useMemo(() => (model ? orderedStops(model) : []), [model]);
   const active = model && activeId ? model.nodes[activeId] : null;
@@ -248,10 +267,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     document.querySelector(`[data-stop-id="${CSS.escape(activeId)}"]`)?.scrollIntoView({
       block: "nearest",
     });
-    document.querySelector(`[data-layer-id="${CSS.escape(activeId)}"]`)?.scrollIntoView({
-      block: "nearest",
-    });
-  }, [activeId, middleTab]);
+  }, [activeId]);
 
   useEffect(() => {
     function measure() {
@@ -260,7 +276,10 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
       setFrameWidth(image.clientWidth);
     }
     window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    return () => {
+      window.removeEventListener("resize", measure);
+      if (longPressTimer.current != null) window.clearTimeout(longPressTimer.current);
+    };
   }, [model]);
 
   function applyModel(next: ScreenModel) {
@@ -397,15 +416,11 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     });
   }
 
-  function onLayerCanvasClick(event: React.MouseEvent<HTMLButtonElement>) {
+  function selectNestedAt(clientX: number, clientY: number) {
     if (!model) return;
     const image = imageRef.current;
     if (!image) return;
-    const rect = image.getBoundingClientRect();
-    const originX = model.nodes[model.nodeId]?.bounds?.x ?? 0;
-    const originY = model.nodes[model.nodeId]?.bounds?.y ?? 0;
-    const x = ((event.clientX - rect.left) / rect.width) * model.width + originX;
-    const y = ((event.clientY - rect.top) / rect.height) * model.height + originY;
+    const { x, y } = framePoint(model, image, clientX, clientY);
     const hits = layersAtPoint(model, x, y);
     if (hits.length === 0) {
       selectLayer(model.tree.id, true);
@@ -421,6 +436,43 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     selectLayer(nextId, true);
   }
 
+  function onPreviewClick(event: React.MouseEvent<HTMLButtonElement>) {
+    if (longPressTriggered.current) {
+      longPressTriggered.current = false;
+      return;
+    }
+    if (!model) return;
+    if (event.metaKey || event.ctrlKey) {
+      selectNestedAt(event.clientX, event.clientY);
+      return;
+    }
+
+    const image = imageRef.current;
+    if (!image) return;
+    const { x, y } = framePoint(model, image, event.clientX, event.clientY);
+    const hitStops = stopsAtPoint(model, stops, x, y);
+    if (hitStops[0]) selectLayer(hitStops[0], true);
+  }
+
+  function clearLongPress() {
+    if (longPressTimer.current != null) {
+      window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+  }
+
+  function onPreviewPointerDown(event: React.PointerEvent<HTMLButtonElement>) {
+    if (event.pointerType === "mouse") return;
+    longPressTriggered.current = false;
+    clearLongPress();
+    const clientX = event.clientX;
+    const clientY = event.clientY;
+    longPressTimer.current = window.setTimeout(() => {
+      longPressTriggered.current = true;
+      selectNestedAt(clientX, clientY);
+    }, 450);
+  }
+
   const exportText = model
     ? exportTab === "swift"
       ? exportSwift(model)
@@ -433,6 +485,8 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   const showGrouping = Boolean(active && active.include !== "hidden" && activeHasChildren && groupingChoices.length > 0);
   const showSpoken = Boolean(active && activeIsStop);
   const stopIndex = active ? stops.indexOf(active.id) : -1;
+  const selectedPath = model && active ? layerPath(model, active.id) : [];
+  const selectedReachability = model && active ? layerReachability(model, active.id) : null;
 
   return (
     <div className="flex min-h-full flex-1 flex-col">
@@ -507,24 +561,6 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
             <div className="mb-3 flex items-center justify-between gap-3">
               <h2 className="font-heading text-xl">Preview</h2>
               <div className="flex items-center gap-2">
-                <div className="flex rounded-lg border border-border p-0.5" role="group" aria-label="Preview mode">
-                  <Button
-                    variant={previewMode === "swipe" ? "default" : "ghost"}
-                    size="sm"
-                    aria-pressed={previewMode === "swipe"}
-                    onClick={() => setPreviewMode("swipe")}
-                  >
-                    Swipe
-                  </Button>
-                  <Button
-                    variant={previewMode === "layers" ? "default" : "ghost"}
-                    size="sm"
-                    aria-pressed={previewMode === "layers"}
-                    onClick={() => setPreviewMode("layers")}
-                  >
-                    Layers
-                  </Button>
-                </div>
                 <Select
                   value={platform}
                   onValueChange={(value) => {
@@ -580,11 +616,11 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                     key={id}
                     type="button"
                     onClick={() => selectLayer(id)}
-                    className={`absolute rounded-md border-2 border-white ${
+                    className={`pointer-events-none absolute rounded-md border-2 border-white ${
                       selected
                         ? "shadow-[0_0_0_3px_rgba(31,58,52,0.95)]"
                         : "shadow-[0_0_0_1px_rgba(31,58,52,0.7)]"
-                    } ${previewMode === "layers" ? "pointer-events-none" : ""}`}
+                    }`}
                     style={overlayStyle(model, node.bounds)}
                     aria-label={`Focus stop ${index + 1}: ${node.ios.label}`}
                     aria-pressed={selected}
@@ -600,23 +636,28 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                   </button>
                 );
               })}
-              {active?.bounds && (!activeIsStop || previewMode === "layers") ? (
+              {active?.bounds && !activeIsStop ? (
                 <div
                   className="pointer-events-none absolute rounded-md border-2 border-dashed border-[#1f3a34] shadow-[0_0_0_3px_rgba(31,58,52,0.35)]"
                   style={overlayStyle(model, active.bounds)}
                   aria-hidden="true"
                 />
               ) : null}
-              {previewMode === "layers" ? (
-                <button
-                  type="button"
-                  className="absolute inset-0 z-[1] cursor-crosshair rounded-xl"
-                  aria-label="Select a layer on the frame"
-                  onClick={onLayerCanvasClick}
-                />
-              ) : null}
+              <button
+                type="button"
+                className="absolute inset-0 z-[1] cursor-pointer rounded-xl"
+                aria-label="Select a focus stop, or Command-click to select a nested layer"
+                onClick={onPreviewClick}
+                onPointerDown={onPreviewPointerDown}
+                onPointerUp={clearLongPress}
+                onPointerCancel={clearLongPress}
+                onPointerLeave={clearLongPress}
+              />
               </div>
             </div>
+            <p className="mt-3 text-sm text-muted-foreground">
+              Click a stop to select it. Command-click, Control-click, or press and hold to select a nested layer.
+            </p>
             {sampleOnly ? (
               <p className="mt-3 text-sm text-muted-foreground">
                 sample-preview can open the sample screen. Enter a real Figma token to load a design.
@@ -693,72 +734,71 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               </div>
             ) : null}
 
-            <Tabs
-              value={middleTab}
-              onValueChange={(value) => {
-                if (value === "layers" || value === "stops") setMiddleTab(value);
-              }}
-              className="min-h-0 lg:flex-1"
-            >
-              <TabsList aria-label="Studio lists">
-                <TabsTrigger value="layers">Layers</TabsTrigger>
-                <TabsTrigger value="stops">Stops</TabsTrigger>
-              </TabsList>
-              <TabsContent value="layers" className="min-h-0 overflow-hidden">
-                <LayerTree model={model} activeId={activeId} onSelect={(id) => selectLayer(id, true)} />
-              </TabsContent>
-              <TabsContent value="stops" className="min-h-0 overflow-hidden">
-                <ol className="grid gap-2 overflow-y-auto pr-1 lg:min-h-0 lg:flex-1">
-                  {stops.map((id, index) => {
-                    const node = model.nodes[id];
-                    if (!node) return null;
-                    const selected = id === activeId;
-                    return (
-                      <li key={id}>
-                        <div
-                          data-stop-id={id}
-                          className={`flex w-full flex-col gap-2 rounded-xl border-2 px-3 py-3 text-left ${
-                            selected ? "border-primary" : "border-border"
-                          }`}
+            {active && !activeIsStop ? (
+              <div className="rounded-xl border-2 border-primary bg-card px-3 py-3">
+                <p className="text-sm text-muted-foreground">Selected layer</p>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <p className="font-medium">{active.name}</p>
+                  {selectedReachability === "hidden" ? <Badge variant="secondary">Hidden</Badge> : null}
+                  {selectedReachability === "hidden-by-parent" ? (
+                    <Badge variant="secondary">Hidden by parent</Badge>
+                  ) : null}
+                </div>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  This layer is not a swipe stop. Use the editor to change Include or Grouping.
+                </p>
+              </div>
+            ) : null}
+
+            <ol className="grid gap-2 overflow-y-auto pr-1 lg:min-h-0 lg:flex-1">
+              {stops.map((id, index) => {
+                const node = model.nodes[id];
+                if (!node) return null;
+                const selected = id === activeId;
+                return (
+                  <li key={id}>
+                    <div
+                      data-stop-id={id}
+                      className={`flex w-full flex-col gap-2 rounded-xl border-2 px-3 py-3 text-left ${
+                        selected ? "border-primary" : "border-border"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => selectLayer(id, true)}
+                        aria-pressed={selected}
+                        className="flex w-full items-start justify-between gap-2 text-left"
+                      >
+                        <span className="font-medium">
+                          {index + 1}. {platform === "ios" ? node.ios.label : node.android.contentDescription}
+                        </span>
+                        {node.confidence !== "high" ? <Badge variant="secondary">Guessed</Badge> : null}
+                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={index === 0}
+                          onClick={() => moveListedStop(id, -1)}
                         >
-                          <button
-                            type="button"
-                            onClick={() => selectLayer(id, true)}
-                            aria-pressed={selected}
-                            className="flex w-full items-start justify-between gap-2 text-left"
-                          >
-                            <span className="font-medium">
-                              {index + 1}. {platform === "ios" ? node.ios.label : node.android.contentDescription}
-                            </span>
-                            {node.confidence !== "high" ? <Badge variant="secondary">Guessed</Badge> : null}
-                          </button>
-                          <div className="flex flex-wrap gap-2">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={index === 0}
-                              onClick={() => moveListedStop(id, -1)}
-                            >
-                              <ArrowUp />
-                              Move earlier
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={index === stops.length - 1}
-                              onClick={() => moveListedStop(id, 1)}
-                            >
-                              <ArrowDown />
-                              Move later
-                            </Button>
-                          </div>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
-              </TabsContent>
-            </Tabs>
+                          <ArrowUp />
+                          Move earlier
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={index === stops.length - 1}
+                          onClick={() => moveListedStop(id, 1)}
+                        >
+                          <ArrowDown />
+                          Move later
+                        </Button>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
           </section>
 
           {editorOpen && active ? (
@@ -770,6 +810,24 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                 <div>
                   <p className="text-sm text-muted-foreground">Element editor</p>
                   <h2 className="font-medium">{active.name}</h2>
+                  {selectedPath.length > 1 ? (
+                    <nav aria-label="Layer path" className="mt-1 flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
+                      {selectedPath.map((item, index) => (
+                        <span key={item.id} className="flex items-center gap-1">
+                          {index > 0 ? <span aria-hidden="true">/</span> : null}
+                          <button
+                            type="button"
+                            className={`underline-offset-2 hover:underline ${
+                              item.id === active.id ? "font-medium text-foreground" : ""
+                            }`}
+                            onClick={() => selectLayer(item.id, true)}
+                          >
+                            {item.name}
+                          </button>
+                        </span>
+                      ))}
+                    </nav>
+                  ) : null}
                   {stopIndex >= 0 ? (
                     <p className="text-sm text-muted-foreground">Stop {stopIndex + 1}</p>
                   ) : null}

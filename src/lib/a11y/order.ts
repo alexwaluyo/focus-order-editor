@@ -115,3 +115,15 @@ export function collectTreeIds(tree: TreeNode, ids: string[] = []): string[] {
   for (const child of tree.children) collectTreeIds(child, ids);
   return ids;
 }
+
+export function layerPath(model: ScreenModel, id: string): Array<{ id: string; name: string }> {
+  const parents = parentMap(model.tree);
+  const path: Array<{ id: string; name: string }> = [];
+  let current: string | null = id;
+  while (current) {
+    const node = model.nodes[current];
+    if (node) path.unshift({ id: node.id, name: node.name });
+    current = parents[current] ?? null;
+  }
+  return path;
+}
