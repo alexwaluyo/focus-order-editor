@@ -296,8 +296,8 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
       const image = imageRef.current;
       if (image) setFrameWidth(image.clientWidth);
       if (!workspace || !model) return;
-      const padX = 48;
-      const padY = 140;
+      const padX = 64;
+      const padY = 200;
       const maxW = Math.max(160, workspace.clientWidth - padX);
       const maxH = Math.max(240, workspace.clientHeight - padY);
       const scale = Math.min(maxW / model.width, maxH / model.height);
@@ -324,16 +324,23 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
       imageRect.left + ((active.bounds.x - originX + active.bounds.width / 2) / model.width) * imageRect.width;
     const centerY =
       imageRect.top + ((active.bounds.y - originY + active.bounds.height / 2) / model.height) * imageRect.height;
+    const margin = 48;
+    const visible =
+      centerX >= scrollerRect.left + margin &&
+      centerX <= scrollerRect.right - margin &&
+      centerY >= scrollerRect.top + margin &&
+      centerY <= scrollerRect.bottom - margin;
+    if (visible) return;
     scroller.scrollBy({
       left: centerX - (scrollerRect.left + scrollerRect.width / 2),
       top: centerY - (scrollerRect.top + scrollerRect.height / 2),
-      behavior: "smooth",
     });
   }, [active, displayWidth, model, narrow, selected]);
 
   function clearSelection() {
     setActiveId(null);
     lastLayerClick.current = null;
+    canvasRef.current?.scrollTo({ top: 0, left: 0 });
   }
 
   useEffect(() => {
@@ -341,6 +348,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
       if (event.key !== "Escape" || !activeId || loadOpen || exportOpen) return;
       setActiveId(null);
       lastLayerClick.current = null;
+      canvasRef.current?.scrollTo({ top: 0, left: 0 });
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -558,7 +566,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
         </div>
       ) : null}
 
-      <ol className="grid gap-2 overflow-y-auto pr-1">
+      <ol className="grid max-h-72 gap-2 overflow-y-auto pr-1">
         {stops.map((id, index) => {
           const node = model.nodes[id];
           if (!node) return null;
@@ -821,10 +829,11 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
         </div>
       ) : (
         <div ref={workspaceRef} id="studio-workspace" className="relative flex min-h-0 flex-1">
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <div
             ref={canvasRef}
             className={`relative min-h-0 flex-1 overflow-auto ${
-              selected && narrow ? "pb-[min(52vh,28rem)]" : "pb-36"
+              selected && narrow ? "pb-[min(52vh,28rem)]" : "pb-44"
             }`}
             onClick={(event) => {
               if (event.target === event.currentTarget) clearSelection();
@@ -915,11 +924,6 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
             <p className="sr-only">
               Click a stop to select it. Command-click, Control-click, or press and hold to select a nested layer.
             </p>
-            {sampleOnly ? (
-              <p className="px-4 text-center text-sm text-muted-foreground">
-                sample-preview can open the sample screen. Enter a real Figma token to load a design.
-              </p>
-            ) : null}
             {loading && !loadOpen ? <p className="px-4 text-center text-sm">Loading…</p> : null}
             {error && !loadOpen ? (
               <p role="alert" className="px-4 text-center text-sm text-destructive">
@@ -928,16 +932,9 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
             ) : null}
           </div>
 
-          {selected && !narrow ? (
-            <aside className="flex w-[min(28rem,42vw)] shrink-0 flex-col gap-3 overflow-y-auto border-l border-border bg-background p-4">
-              {stopTiles}
-              {editorPanel}
-            </aside>
-          ) : null}
-
           {selected && narrow ? (
             <div
-              className="absolute inset-x-0 bottom-28 z-30 flex max-h-[min(52vh,28rem)] flex-col overflow-hidden rounded-t-2xl border border-border bg-card shadow-lg"
+              className="absolute inset-x-0 bottom-36 z-30 flex max-h-[min(52vh,28rem)] flex-col overflow-hidden rounded-t-2xl border border-border bg-card shadow-lg"
               role="dialog"
               aria-label="Selected layer"
             >
@@ -1024,6 +1021,14 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               </div>
             </div>
           </div>
+          </div>
+
+          {selected && !narrow ? (
+            <aside className="flex w-[min(28rem,42vw)] shrink-0 flex-col gap-3 overflow-y-auto border-l border-border bg-background p-4">
+              {stopTiles}
+              {editorPanel}
+            </aside>
+          ) : null}
         </div>
       )}
 
