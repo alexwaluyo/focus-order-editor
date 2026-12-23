@@ -16,6 +16,7 @@ function swiftTraits(node: A11yNode): string {
   if (trait === "button") return ".isButton";
   if (trait === "link") return ".isLink";
   if (trait === "image") return ".isImage";
+  if (trait === "static text" || trait === "text") return ".isStaticText";
   return "";
 }
 
@@ -137,11 +138,12 @@ export function exportJson(model: ScreenModel): string {
 }
 
 function composeRole(role: string): string | null {
-  if (role === "button") return "Button";
-  if (role === "toggle") return "Switch";
-  if (role === "tab") return "Tab";
-  if (role === "image") return "Image";
-  if (role === "checkbox") return "Checkbox";
+  const value = role.trim().toLowerCase();
+  if (value === "button") return "Button";
+  if (value === "toggle" || value === "switch") return "Switch";
+  if (value === "tab") return "Tab";
+  if (value === "image") return "Image";
+  if (value === "checkbox") return "Checkbox";
   return null;
 }
 
