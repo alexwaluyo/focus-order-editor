@@ -1,5 +1,7 @@
 import type { A11yNode, ScreenModel, TreeNode } from "@/lib/a11y/types";
 
+export type LayerReachability = "reachable" | "hidden" | "hidden-by-parent";
+
 function geometry(a: A11yNode, b: A11yNode): number {
   const ay = a.bounds?.y ?? 0;
   const by = b.bounds?.y ?? 0;
@@ -22,12 +24,23 @@ function siblingSort(ids: string[], nodes: Record<string, A11yNode>): string[] {
   });
 }
 
+export function isStop(node: A11yNode): boolean {
+  if (node.include === "hidden") return false;
+  if (node.children === "combine") return true;
+  return node.include === "focusable" && node.children !== "contain";
+}
+
 function walk(tree: TreeNode, nodes: Record<string, A11yNode>, stops: string[]) {
   const node = nodes[tree.id];
   if (!node || node.include === "hidden") return;
 
-  if (node.include === "focusable" || node.children === "combine") {
+  if (node.children === "combine") {
     stops.push(node.id);
+    return;
+  }
+
+  if (node.children === "ignore") {
+    if (node.include === "focusable") stops.push(node.id);
     return;
   }
 
@@ -60,4 +73,57 @@ export function moveStop(sequence: string[], id: string, direction: -1 | 1): str
   const [item] = copy.splice(index, 1);
   copy.splice(next, 0, item);
   return copy;
+}
+
+export function findTreeNode(tree: TreeNode, id: string): TreeNode | null {
+  if (tree.id === id) return tree;
+  for (const child of tree.children) {
+    const match = findTreeNode(child, id);
+    if (match) return match;
+  }
+  return null;
+}
+
+export function parentMap(tree: TreeNode, parents: Record<string, string | null> = {}, parentId: string | null = null) {
+  parents[tree.id] = parentId;
+  for (const child of tree.children) parentMap(child, parents, tree.id);
+  return parents;
+}
+
+function ancestorHidesDescendants(node: A11yNode): boolean {
+  return node.include === "hidden" || node.children === "combine" || node.children === "ignore";
+}
+
+export function layerReachability(model: ScreenModel, id: string): LayerReachability {
+  const node = model.nodes[id];
+  if (!node) return "hidden";
+  if (node.include === "hidden") return "hidden";
+
+  const parents = parentMap(model.tree);
+  let parentId = parents[id] ?? null;
+  while (parentId) {
+    const parent = model.nodes[parentId];
+    if (parent && ancestorHidesDescendants(parent)) return "hidden-by-parent";
+    parentId = parents[parentId] ?? null;
+  }
+
+  return "reachable";
+}
+
+export function collectTreeIds(tree: TreeNode, ids: string[] = []): string[] {
+  ids.push(tree.id);
+  for (const child of tree.children) collectTreeIds(child, ids);
+  return ids;
+}
+
+export function layerPath(model: ScreenModel, id: string): Array<{ id: string; name: string }> {
+  const parents = parentMap(model.tree);
+  const path: Array<{ id: string; name: string }> = [];
+  let current: string | null = id;
+  while (current) {
+    const node = model.nodes[current];
+    if (node) path.unshift({ id: node.id, name: node.name });
+    current = parents[current] ?? null;
+  }
+  return path;
 }

@@ -44,25 +44,57 @@ export const sampleFrame: FigmaNode = {
       absoluteBoundingBox: { x: 24, y: 156, width: 342, height: 248 },
       children: [
         {
-          id: "sample:photo",
-          name: "Photo",
-          type: "RECTANGLE",
-          fills: [{ type: "IMAGE" }],
-          absoluteBoundingBox: { x: 40, y: 172, width: 310, height: 132 },
-        },
-        {
-          id: "sample:place",
-          name: "North pier",
-          type: "TEXT",
-          characters: "North pier",
-          absoluteBoundingBox: { x: 40, y: 312, width: 160, height: 28 },
-        },
-        {
-          id: "sample:detail",
-          name: "Detail",
-          type: "TEXT",
-          characters: "Quiet water, open until dusk.",
-          absoluteBoundingBox: { x: 40, y: 344, width: 260, height: 22 },
+          id: "sample:card-body",
+          name: "Card body",
+          type: "FRAME",
+          absoluteBoundingBox: { x: 40, y: 172, width: 310, height: 216 },
+          children: [
+            {
+              id: "sample:media",
+              name: "Media",
+              type: "FRAME",
+              absoluteBoundingBox: { x: 40, y: 172, width: 310, height: 132 },
+              children: [
+                {
+                  id: "sample:photo",
+                  name: "Photo",
+                  type: "RECTANGLE",
+                  fills: [{ type: "IMAGE" }],
+                  absoluteBoundingBox: { x: 40, y: 172, width: 310, height: 132 },
+                },
+              ],
+            },
+            {
+              id: "sample:copy",
+              name: "Copy",
+              type: "FRAME",
+              absoluteBoundingBox: { x: 40, y: 312, width: 260, height: 54 },
+              children: [
+                {
+                  id: "sample:title-row",
+                  name: "Title row",
+                  type: "FRAME",
+                  absoluteBoundingBox: { x: 40, y: 312, width: 160, height: 28 },
+                  children: [
+                    {
+                      id: "sample:place",
+                      name: "North pier",
+                      type: "TEXT",
+                      characters: "North pier",
+                      absoluteBoundingBox: { x: 40, y: 312, width: 160, height: 28 },
+                    },
+                  ],
+                },
+                {
+                  id: "sample:detail",
+                  name: "Detail",
+                  type: "TEXT",
+                  characters: "Quiet water, open until dusk.",
+                  absoluteBoundingBox: { x: 40, y: 344, width: 260, height: 22 },
+                },
+              ],
+            },
+          ],
         },
       ],
     },

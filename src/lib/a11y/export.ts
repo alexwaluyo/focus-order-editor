@@ -1,4 +1,4 @@
-import { orderedStops } from "@/lib/a11y/order";
+import { collectTreeIds, orderedStops } from "@/lib/a11y/order";
 import type { A11yNode, ScreenModel } from "@/lib/a11y/types";
 
 function ident(name: string): string {
@@ -19,6 +19,12 @@ function swiftTraits(node: A11yNode): string {
   return "";
 }
 
+function groupingNodes(model: ScreenModel): A11yNode[] {
+  return collectTreeIds(model.tree)
+    .map((id) => model.nodes[id])
+    .filter((node): node is A11yNode => Boolean(node) && node.include !== "hidden");
+}
+
 export function exportSwift(model: ScreenModel): string {
   const stops = orderedStops(model);
   const lines = [
@@ -26,6 +32,15 @@ export function exportSwift(model: ScreenModel): string {
     "// Paste these modifiers onto the matching views. This does not generate the visual UI.",
     "",
   ];
+
+  for (const node of groupingNodes(model)) {
+    if (node.children === "contain") {
+      lines.push(`// ${node.name}`);
+      lines.push(`${ident(node.name)}`);
+      lines.push("  .accessibilityElement(children: .contain)");
+      lines.push("");
+    }
+  }
 
   stops.forEach((id, index) => {
     const node = model.nodes[id];
@@ -62,6 +77,23 @@ export function exportCompose(model: ScreenModel): string {
     "Modifier.semantics { isTraversalGroup = true }",
     "",
   ];
+
+  for (const node of groupingNodes(model)) {
+    if (node.children === "contain") {
+      lines.push(`// ${node.name}`);
+      lines.push(`${ident(node.name)}(`);
+      lines.push("  modifier = Modifier.semantics { isTraversalGroup = true }");
+      lines.push(")");
+      lines.push("");
+    }
+    if (node.children === "combine") {
+      lines.push(`// ${node.name}`);
+      lines.push(`${ident(node.name)}(`);
+      lines.push("  modifier = Modifier.semantics(mergeDescendants = true) {}");
+      lines.push(")");
+      lines.push("");
+    }
+  }
 
   stops.forEach((id, index) => {
     const node = model.nodes[id];
