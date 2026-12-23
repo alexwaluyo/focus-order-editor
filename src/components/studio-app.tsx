@@ -2,16 +2,22 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Info, PanelRightClose, PanelRightOpen } from "lucide-react";
+import { ArrowDown, ArrowUp, Info, X } from "lucide-react";
 import { selectionCaption } from "@/lib/a11y/announce";
 import { exportCompose, exportJson, exportSwift } from "@/lib/a11y/export";
 import {
+  applyTalkBackRole,
+  applyVoiceOverTrait,
   coerceGrouping,
   combinedSpokenLabel,
   groupingLabel,
   groupingOptions,
+  roleOptions,
   showHintField,
   showValueField,
+  talkBackRoleLabel,
+  traitForRole,
+  voiceOverTraitLabel,
 } from "@/lib/a11y/fields";
 import {
   collectTreeIds,
@@ -204,6 +210,8 @@ function framePoint(model: ScreenModel, image: HTMLImageElement, clientX: number
 export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   const router = useRouter();
   const imageRef = useRef<HTMLImageElement | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
   const lastLayerClick = useRef<{ x: number; y: number; id: string } | null>(null);
   const longPressTimer = useRef<number | null>(null);
   const longPressTriggered = useRef(false);
@@ -217,9 +225,9 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   const [speech, setSpeech] = useState(false);
   const [exportTab, setExportTab] = useState<"swift" | "compose" | "json">("swift");
   const [frameWidth, setFrameWidth] = useState(0);
-  const [editorOpen, setEditorOpen] = useState(true);
+  const [overviewFitWidth, setOverviewFitWidth] = useState(0);
+  const [narrow, setNarrow] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
-  const [workspaceReady, setWorkspaceReady] = useState(0);
   const [exportOpen, setExportOpen] = useState(false);
   const [loadOpen, setLoadOpen] = useState(false);
   const [urlError, setUrlError] = useState("");
@@ -230,6 +238,12 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   const activeIsStop = Boolean(active && model && isStop(active) && layerReachability(model, active.id) === "reachable");
   const activeHasChildren = Boolean(model && activeId && (findTreeNode(model.tree, activeId)?.children.length ?? 0) > 0);
   const caption = model && active ? selectionCaption(model, active, platform) : "";
+  const selected = Boolean(active);
+  const displayWidth = overviewFitWidth
+    ? selected && !narrow
+      ? overviewFitWidth * 1.5
+      : overviewFitWidth
+    : 280;
 
   useEffect(() => {
     if (!model) return;
@@ -268,37 +282,74 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   }, [speech, active, activeIsStop, caption]);
 
   useEffect(() => {
-    if (!workspaceReady) return;
-    document.getElementById("studio-workspace")?.scrollIntoView({ block: "start" });
-  }, [workspaceReady]);
-
-  useEffect(() => {
-    if (!activeId || !window.matchMedia("(min-width: 1024px)").matches) return;
+    if (!activeId || narrow) return;
     document.querySelector(`[data-stop-id="${CSS.escape(activeId)}"]`)?.scrollIntoView({
       block: "nearest",
     });
-  }, [activeId]);
+  }, [activeId, narrow]);
 
   useEffect(() => {
     function measure() {
-      const image = document.querySelector<HTMLImageElement>("[data-frame-preview]");
-      if (!image) return;
-      setFrameWidth(image.clientWidth);
+      const isNarrow = !window.matchMedia("(min-width: 1024px)").matches;
+      setNarrow(isNarrow);
+      const workspace = workspaceRef.current;
+      const image = imageRef.current;
+      if (image) setFrameWidth(image.clientWidth);
+      if (!workspace || !model) return;
+      const padX = 48;
+      const padY = 140;
+      const maxW = Math.max(160, workspace.clientWidth - padX);
+      const maxH = Math.max(240, workspace.clientHeight - padY);
+      const scale = Math.min(maxW / model.width, maxH / model.height);
+      setOverviewFitWidth(model.width * scale);
     }
+    measure();
     window.addEventListener("resize", measure);
     return () => {
       window.removeEventListener("resize", measure);
       if (longPressTimer.current != null) window.clearTimeout(longPressTimer.current);
     };
-  }, [model]);
+  }, [model, selected, narrow]);
+
+  useEffect(() => {
+    if (!active?.bounds || !model || !selected || narrow) return;
+    const image = imageRef.current;
+    const scroller = canvasRef.current;
+    if (!image || !scroller) return;
+    const originX = model.nodes[model.nodeId]?.bounds?.x ?? 0;
+    const originY = model.nodes[model.nodeId]?.bounds?.y ?? 0;
+    const imageRect = image.getBoundingClientRect();
+    const scrollerRect = scroller.getBoundingClientRect();
+    const centerX =
+      imageRect.left + ((active.bounds.x - originX + active.bounds.width / 2) / model.width) * imageRect.width;
+    const centerY =
+      imageRect.top + ((active.bounds.y - originY + active.bounds.height / 2) / model.height) * imageRect.height;
+    scroller.scrollBy({
+      left: centerX - (scrollerRect.left + scrollerRect.width / 2),
+      top: centerY - (scrollerRect.top + scrollerRect.height / 2),
+      behavior: "smooth",
+    });
+  }, [active, displayWidth, model, narrow, selected]);
+
+  function clearSelection() {
+    setActiveId(null);
+    lastLayerClick.current = null;
+  }
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape" || !activeId || loadOpen || exportOpen) return;
+      setActiveId(null);
+      lastLayerClick.current = null;
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [activeId, loadOpen, exportOpen]);
 
   function applyModel(next: ScreenModel) {
     const restored = loadDraft(next);
-    const nextStops = orderedStops(restored);
     setModel(restored);
-    setActiveId(nextStops[0] ?? restored.tree.id);
-    setEditorOpen(true);
-    setWorkspaceReady((count) => count + 1);
+    setActiveId(null);
     setError("");
     lastLayerClick.current = null;
   }
@@ -364,23 +415,14 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     });
   }
 
-  function revealEditorOnSmallScreen() {
-    if (!window.matchMedia("(max-width: 1023px)").matches) return;
-    requestAnimationFrame(() => {
-      document.getElementById("element-editor")?.scrollIntoView({ block: "nearest" });
-    });
-  }
-
-  function selectLayer(id: string, revealEditor = false) {
+  function selectLayer(id: string) {
     setActiveId(id);
-    setEditorOpen(true);
-    if (revealEditor) revealEditorOnSmallScreen();
   }
 
   function step(direction: -1 | 1) {
     if (stops.length === 0) return;
     if (!activeId) {
-      selectLayer(stops[0]);
+      selectLayer(direction === 1 ? stops[0] : stops[stops.length - 1]);
       return;
     }
     const index = stops.indexOf(activeId);
@@ -498,8 +540,228 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   const selectedPath = model && active ? layerPath(model, active.id) : [];
   const selectedReachability = model && active ? layerReachability(model, active.id) : null;
 
+  const stopTiles = model ? (
+    <div className="flex min-h-0 flex-col gap-3">
+      {active && !activeIsStop ? (
+        <div className="rounded-xl border-2 border-primary bg-card px-3 py-3">
+          <p className="text-sm text-muted-foreground">Selected layer</p>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <p className="font-medium">{active.name}</p>
+            {selectedReachability === "hidden" ? <Badge variant="secondary">Hidden</Badge> : null}
+            {selectedReachability === "hidden-by-parent" ? (
+              <Badge variant="secondary">Hidden by parent</Badge>
+            ) : null}
+          </div>
+          <p className="mt-1 text-sm text-muted-foreground">
+            This layer is not a swipe stop. Use the editor to change Include or Grouping.
+          </p>
+        </div>
+      ) : null}
+
+      <ol className="grid gap-2 overflow-y-auto pr-1">
+        {stops.map((id, index) => {
+          const node = model.nodes[id];
+          if (!node) return null;
+          const isSelected = id === activeId;
+          return (
+            <li key={id}>
+              <div
+                data-stop-id={id}
+                className={`flex w-full flex-col gap-2 rounded-xl border-2 px-3 py-3 text-left ${
+                  isSelected ? "border-primary" : "border-border"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => selectLayer(id)}
+                  aria-pressed={isSelected}
+                  className="flex w-full items-start justify-between gap-2 text-left"
+                >
+                  <span className="font-medium">
+                    {index + 1}. {platform === "ios" ? node.ios.label : node.android.contentDescription}
+                  </span>
+                  {node.confidence !== "high" ? <Badge variant="secondary">Guessed</Badge> : null}
+                </button>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={index === 0}
+                    onClick={() => moveListedStop(id, -1)}
+                  >
+                    <ArrowUp />
+                    Move earlier
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={index === stops.length - 1}
+                    onClick={() => moveListedStop(id, 1)}
+                  >
+                    <ArrowDown />
+                    Move later
+                  </Button>
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  ) : null;
+
+  const editorPanel =
+    model && active ? (
+      <aside id="element-editor" className="grid gap-3 rounded-2xl border-2 border-primary bg-card p-4">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <p className="text-sm text-muted-foreground">Element editor</p>
+            <h2 className="font-medium">{active.name}</h2>
+            {selectedPath.length > 1 ? (
+              <nav aria-label="Layer path" className="mt-1 flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
+                {selectedPath.map((item, index) => (
+                  <span key={item.id} className="flex items-center gap-1">
+                    {index > 0 ? <span aria-hidden="true">/</span> : null}
+                    <button
+                      type="button"
+                      className={`underline-offset-2 hover:underline ${
+                        item.id === active.id ? "font-medium text-foreground" : ""
+                      }`}
+                      onClick={() => selectLayer(item.id)}
+                    >
+                      {item.name}
+                    </button>
+                  </span>
+                ))}
+              </nav>
+            ) : null}
+            {stopIndex >= 0 ? <p className="text-sm text-muted-foreground">Stop {stopIndex + 1}</p> : null}
+            <div className="mt-2 flex flex-wrap gap-2">
+              {active.include === "hidden" ? <Badge variant="secondary">Hidden</Badge> : null}
+              {layerReachability(model, active.id) === "hidden-by-parent" ? (
+                <Badge variant="secondary">Hidden by parent</Badge>
+              ) : null}
+              {active.confidence !== "high" ? <Badge variant="secondary">Guessed</Badge> : null}
+            </div>
+          </div>
+          <Button variant="ghost" size="icon" onClick={clearSelection} aria-label="Clear selection">
+            <X />
+          </Button>
+        </div>
+
+        <Label htmlFor="include">Include</Label>
+        <select
+          id="include"
+          className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
+          value={active.include}
+          onChange={(event) => changeInclude(event.target.value as A11yNode["include"])}
+        >
+          <option value="focusable">Focusable</option>
+          <option value="hidden">Hidden</option>
+          <option value="container">Container</option>
+        </select>
+
+        {showGrouping ? (
+          <>
+            <Label htmlFor="children">Grouping</Label>
+            <select
+              id="children"
+              className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
+              value={groupingChoices.includes(active.children) ? active.children : groupingChoices[0]}
+              onChange={(event) => changeGrouping(event.target.value as A11yNode["children"])}
+            >
+              {groupingChoices.map((mode) => (
+                <option key={mode} value={mode}>
+                  {groupingLabel(mode)}
+                </option>
+              ))}
+            </select>
+          </>
+        ) : null}
+
+        {showSpoken ? (
+          <>
+            <Label htmlFor="label">Spoken label</Label>
+            <Input
+              id="label"
+              value={platform === "ios" ? active.ios.label : active.android.contentDescription}
+              onChange={(event) => {
+                const value = event.target.value;
+                updateNode(active.id, {
+                  ios: { ...active.ios, label: value },
+                  android: { ...active.android, contentDescription: value },
+                });
+              }}
+            />
+
+            {showValueField(active, platform) ? (
+              <>
+                <Label htmlFor="value">Value or state</Label>
+                <Input
+                  id="value"
+                  value={platform === "ios" ? active.ios.value : active.android.state}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    updateNode(active.id, {
+                      ios: { ...active.ios, value },
+                      android: { ...active.android, state: value },
+                    });
+                  }}
+                />
+              </>
+            ) : null}
+
+            {showHintField(active, platform) ? (
+              <>
+                <Label htmlFor="hint">VoiceOver hint</Label>
+                <Input
+                  id="hint"
+                  value={active.ios.hint}
+                  onChange={(event) => updateNode(active.id, { ios: { ...active.ios, hint: event.target.value } })}
+                />
+              </>
+            ) : null}
+
+            <Label htmlFor="role">{platform === "ios" ? "Trait" : "Role"}</Label>
+            <Select
+              value={
+                platform === "ios" ? (active.ios.traits[0] ?? traitForRole(active.android.role)) : active.android.role
+              }
+              onValueChange={(value) => {
+                if (!value) return;
+                updateNode(active.id, platform === "ios" ? applyVoiceOverTrait(active, value) : applyTalkBackRole(active, value));
+              }}
+            >
+              <SelectTrigger id="role" className="w-full" aria-label={platform === "ios" ? "Trait" : "Role"}>
+                <SelectValue>
+                  {(value) =>
+                    platform === "ios" ? voiceOverTraitLabel(String(value ?? "")) : talkBackRoleLabel(String(value ?? ""))
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent align="start" alignItemWithTrigger={false}>
+                {roleOptions(active, platform).map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <label className="flex items-center gap-2 text-sm">
+              <Switch
+                checked={active.heading}
+                onCheckedChange={(checked) => updateNode(active.id, { heading: Boolean(checked) })}
+              />
+              Heading
+            </label>
+          </>
+        ) : null}
+      </aside>
+    ) : null;
+
   return (
-    <div className="flex min-h-full flex-1 flex-col">
+    <div className="flex h-dvh flex-col overflow-hidden">
       <header className="sticky top-0 z-40 border-b border-border bg-background/95 backdrop-blur">
         <div className="mx-auto flex w-full max-w-[96rem] items-center justify-between gap-3 px-4 py-3">
           <h1 className="font-heading text-2xl">Studio</h1>
@@ -558,407 +820,211 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
           </section>
         </div>
       ) : (
-      <div className="flex w-full flex-1 flex-col gap-6 px-4 py-6">
-      <div
-        id="studio-workspace"
-        className={`grid items-start gap-4 ${
-          editorOpen && active
-            ? "lg:grid-cols-3"
-            : "lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"
-        }`}
-      >
-          <section className="flex flex-col rounded-2xl border border-border bg-card p-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-hidden">
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <h2 className="font-heading text-xl">Preview</h2>
-              <div className="flex items-center gap-2">
-                <Select
-                  value={platform}
-                  onValueChange={(value) => {
-                    if (value === "ios" || value === "android") setPlatform(value);
+        <div ref={workspaceRef} id="studio-workspace" className="relative flex min-h-0 flex-1">
+          <div
+            ref={canvasRef}
+            className={`relative min-h-0 flex-1 overflow-auto ${
+              selected && narrow ? "pb-[min(52vh,28rem)]" : "pb-36"
+            }`}
+            onClick={(event) => {
+              if (event.target === event.currentTarget) clearSelection();
+            }}
+          >
+            <div
+              className={`flex min-h-full px-4 py-6 ${
+                selected && !narrow ? "items-start justify-start" : "items-center justify-center"
+              }`}
+              onClick={(event) => {
+                if (event.target === event.currentTarget) clearSelection();
+              }}
+            >
+              <div className="group relative overflow-visible rounded-xl border border-border bg-muted p-4 pt-12 pl-8">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-load-design
+                  className="absolute top-2 right-2 z-10 border border-[#1f3a34] bg-white/95 text-[#1f3a34] opacity-0 pointer-events-none hover:bg-white group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
+                  onClick={() => {
+                    setError("");
+                    setUrlError("");
+                    setLoadOpen(true);
                   }}
                 >
-                  <SelectTrigger aria-label="Screen reader platform" size="sm">
-                    <SelectValue>
-                      {(value) => (value === "android" ? "TalkBack" : "VoiceOver")}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent align="end" alignItemWithTrigger={false}>
-                    <SelectItem value="ios">VoiceOver</SelectItem>
-                    <SelectItem value="android">TalkBack</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="min-h-0 lg:flex-1 lg:overflow-y-auto">
-            <div className="group relative mx-auto w-full overflow-visible rounded-xl border border-border bg-muted p-4 pt-12 pl-8">
-              <Button
-                variant="ghost"
-                size="sm"
-                data-load-design
-                className="absolute top-2 right-2 z-10 border border-[#1f3a34] bg-white/95 text-[#1f3a34] opacity-0 pointer-events-none hover:bg-white group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
-                onClick={() => {
-                  setError("");
-                  setUrlError("");
-                  setLoadOpen(true);
-                }}
-              >
-                Load design
-              </Button>
-              <div className="relative">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                ref={imageRef}
-                src={model.imageUrl}
-                alt={`${model.name} frame`}
-                data-frame-preview
-                className="block h-auto w-full rounded-xl"
-                onLoad={(event) =>
-                  setFrameWidth(event.currentTarget.clientWidth)
-                }
-              />
-              {stops.map((id, index) => {
-                const node = model.nodes[id];
-                if (!node?.bounds) return null;
-                const badge = Math.max(20, Math.min(26, (frameWidth || 390) * 0.064));
-                const selected = id === activeId;
-                return (
+                  Load design
+                </Button>
+                <div className="relative" style={{ width: displayWidth }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    ref={imageRef}
+                    src={model.imageUrl}
+                    alt={`${model.name} frame`}
+                    data-frame-preview
+                    className="block h-auto w-full rounded-xl"
+                    onLoad={(event) => setFrameWidth(event.currentTarget.clientWidth)}
+                  />
+                  {stops.map((id, index) => {
+                    const node = model.nodes[id];
+                    if (!node?.bounds) return null;
+                    const badge = Math.max(20, Math.min(26, (frameWidth || 390) * 0.064));
+                    const isSelected = id === activeId;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => selectLayer(id)}
+                        className={`pointer-events-none absolute rounded-md border-2 border-white ${
+                          isSelected
+                            ? "shadow-[0_0_0_3px_rgba(31,58,52,0.95)]"
+                            : "shadow-[0_0_0_1px_rgba(31,58,52,0.7)]"
+                        }`}
+                        style={overlayStyle(model, node.bounds)}
+                        aria-label={`Focus stop ${index + 1}: ${node.ios.label}`}
+                        aria-pressed={isSelected}
+                      >
+                        <span
+                          className={`absolute left-0 top-0 flex -translate-x-[115%] -translate-y-1/2 items-center justify-center rounded-full font-medium ${
+                            isSelected ? "bg-primary text-primary-foreground" : "bg-background text-foreground ring-1 ring-[#1f3a34]"
+                          }`}
+                          style={{ width: badge, height: badge, fontSize: badge * 0.48 }}
+                        >
+                          {index + 1}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {active?.bounds && !activeIsStop ? (
+                    <div
+                      className="pointer-events-none absolute rounded-md border-2 border-dashed border-white shadow-[0_0_0_2px_#1f3a34,0_0_0_4px_rgba(255,255,255,0.95)]"
+                      style={overlayStyle(model, active.bounds)}
+                      aria-hidden="true"
+                    />
+                  ) : null}
                   <button
-                    key={id}
                     type="button"
-                    onClick={() => selectLayer(id)}
-                    className={`pointer-events-none absolute rounded-md border-2 border-white ${
-                      selected
-                        ? "shadow-[0_0_0_3px_rgba(31,58,52,0.95)]"
-                        : "shadow-[0_0_0_1px_rgba(31,58,52,0.7)]"
-                    }`}
-                    style={overlayStyle(model, node.bounds)}
-                    aria-label={`Focus stop ${index + 1}: ${node.ios.label}`}
-                    aria-pressed={selected}
-                  >
-                    <span
-                      className={`absolute left-0 top-0 flex -translate-x-[115%] -translate-y-1/2 items-center justify-center rounded-full font-medium ${
-                        selected ? "bg-primary text-primary-foreground" : "bg-background text-foreground ring-1 ring-[#1f3a34]"
-                      }`}
-                      style={{ width: badge, height: badge, fontSize: badge * 0.48 }}
-                    >
-                      {index + 1}
-                    </span>
-                  </button>
-                );
-              })}
-              {active?.bounds && !activeIsStop ? (
-                <div
-                  className="pointer-events-none absolute rounded-md border-2 border-dashed border-white shadow-[0_0_0_2px_#1f3a34,0_0_0_4px_rgba(255,255,255,0.95)]"
-                  style={overlayStyle(model, active.bounds)}
-                  aria-hidden="true"
-                />
-              ) : null}
-              <button
-                type="button"
-                className="absolute inset-0 z-[1] cursor-pointer rounded-xl"
-                aria-label="Select a focus stop, or Command-click to select a nested layer"
-                onClick={onPreviewClick}
-                onPointerDown={onPreviewPointerDown}
-                onPointerUp={clearLongPress}
-                onPointerCancel={clearLongPress}
-                onPointerLeave={clearLongPress}
-              />
+                    className="absolute inset-0 z-[1] cursor-pointer rounded-xl"
+                    aria-label="Select a focus stop, or Command-click to select a nested layer"
+                    onClick={onPreviewClick}
+                    onPointerDown={onPreviewPointerDown}
+                    onPointerUp={clearLongPress}
+                    onPointerCancel={clearLongPress}
+                    onPointerLeave={clearLongPress}
+                  />
+                </div>
               </div>
             </div>
-            <p className="mt-3 text-sm text-muted-foreground">
+            <p className="sr-only">
               Click a stop to select it. Command-click, Control-click, or press and hold to select a nested layer.
             </p>
             {sampleOnly ? (
-              <p className="mt-3 text-sm text-muted-foreground">
+              <p className="px-4 text-center text-sm text-muted-foreground">
                 sample-preview can open the sample screen. Enter a real Figma token to load a design.
               </p>
             ) : null}
-            {loading && !loadOpen ? <p className="mt-3 text-sm">Loading…</p> : null}
+            {loading && !loadOpen ? <p className="px-4 text-center text-sm">Loading…</p> : null}
             {error && !loadOpen ? (
-              <p role="alert" className="mt-3 text-sm text-destructive">
+              <p role="alert" className="px-4 text-center text-sm text-destructive">
                 {error}
               </p>
             ) : null}
-            </div>
-            {active ? (
-              <div className="mt-3 rounded-xl border border-border bg-muted px-3 py-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className={`flex h-4 items-center ${speech && speakingId === active.id ? "text-primary" : "text-muted-foreground"}`}>
-                      <SoundWave speaking={Boolean(speech && speakingId === active.id)} />
-                    </span>
-                    <p className="whitespace-nowrap text-[14px] leading-none text-muted-foreground">
-                      {platform === "ios" ? "VoiceOver" : "TalkBack"} caption
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <VoiceSwitch
-                      checked={speech}
-                      onCheckedChange={(checked) => {
-                        setSpeech(checked);
-                        if (!checked) {
-                          window.speechSynthesis.cancel();
-                          setSpeakingId(null);
-                        }
-                      }}
-                    />
-                    <Popover>
-                      <PopoverTrigger
-                        aria-label="About speak approximation"
-                        className="inline-flex size-8 items-center justify-center text-foreground"
-                      >
-                        <Info className="size-4" />
-                      </PopoverTrigger>
-                      <PopoverContent side="bottom" align="end" className="w-72 p-3 text-sm leading-6">
-                        Browser speech is an approximation. It does not match device VoiceOver or TalkBack.
-                      </PopoverContent>
-                    </Popover>
-                  </div>
-                </div>
-                <p className="mt-2 text-[16px] italic">{caption}</p>
-              </div>
-            ) : null}
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button variant="outline" onClick={() => step(-1)}>
-                Previous
-              </Button>
-              <Button variant="outline" onClick={() => step(1)}>
-                Next
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => setModel((current) => (current ? { ...current, sequence: null } : current))}
-              >
-                Reset order
-              </Button>
-            </div>
-          </section>
+          </div>
 
-          <section className="flex min-h-0 flex-col gap-3 lg:max-h-[calc(100vh-6rem)] lg:overflow-hidden">
-            {!editorOpen && active ? (
-              <div className="flex justify-end">
-                <Button variant="outline" onClick={() => setEditorOpen(true)} aria-expanded={false} aria-controls="element-editor">
-                  <PanelRightOpen />
-                  Element editor
-                </Button>
-              </div>
-            ) : null}
-
-            {active && !activeIsStop ? (
-              <div className="rounded-xl border-2 border-primary bg-card px-3 py-3">
-                <p className="text-sm text-muted-foreground">Selected layer</p>
-                <div className="mt-1 flex flex-wrap items-center gap-2">
-                  <p className="font-medium">{active.name}</p>
-                  {selectedReachability === "hidden" ? <Badge variant="secondary">Hidden</Badge> : null}
-                  {selectedReachability === "hidden-by-parent" ? (
-                    <Badge variant="secondary">Hidden by parent</Badge>
-                  ) : null}
-                </div>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  This layer is not a swipe stop. Use the editor to change Include or Grouping.
-                </p>
-              </div>
-            ) : null}
-
-            <ol className="grid gap-2 overflow-y-auto pr-1 lg:min-h-0 lg:flex-1">
-              {stops.map((id, index) => {
-                const node = model.nodes[id];
-                if (!node) return null;
-                const selected = id === activeId;
-                return (
-                  <li key={id}>
-                    <div
-                      data-stop-id={id}
-                      className={`flex w-full flex-col gap-2 rounded-xl border-2 px-3 py-3 text-left ${
-                        selected ? "border-primary" : "border-border"
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => selectLayer(id, true)}
-                        aria-pressed={selected}
-                        className="flex w-full items-start justify-between gap-2 text-left"
-                      >
-                        <span className="font-medium">
-                          {index + 1}. {platform === "ios" ? node.ios.label : node.android.contentDescription}
-                        </span>
-                        {node.confidence !== "high" ? <Badge variant="secondary">Guessed</Badge> : null}
-                      </button>
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={index === 0}
-                          onClick={() => moveListedStop(id, -1)}
-                        >
-                          <ArrowUp />
-                          Move earlier
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={index === stops.length - 1}
-                          onClick={() => moveListedStop(id, 1)}
-                        >
-                          <ArrowDown />
-                          Move later
-                        </Button>
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          </section>
-
-          {editorOpen && active ? (
-            <aside
-              id="element-editor"
-              className="grid gap-3 rounded-2xl border-2 border-primary bg-card p-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="text-sm text-muted-foreground">Element editor</p>
-                  <h2 className="font-medium">{active.name}</h2>
-                  {selectedPath.length > 1 ? (
-                    <nav aria-label="Layer path" className="mt-1 flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
-                      {selectedPath.map((item, index) => (
-                        <span key={item.id} className="flex items-center gap-1">
-                          {index > 0 ? <span aria-hidden="true">/</span> : null}
-                          <button
-                            type="button"
-                            className={`underline-offset-2 hover:underline ${
-                              item.id === active.id ? "font-medium text-foreground" : ""
-                            }`}
-                            onClick={() => selectLayer(item.id, true)}
-                          >
-                            {item.name}
-                          </button>
-                        </span>
-                      ))}
-                    </nav>
-                  ) : null}
-                  {stopIndex >= 0 ? (
-                    <p className="text-sm text-muted-foreground">Stop {stopIndex + 1}</p>
-                  ) : null}
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {active.include === "hidden" ? <Badge variant="secondary">Hidden</Badge> : null}
-                    {model && layerReachability(model, active.id) === "hidden-by-parent" ? (
-                      <Badge variant="secondary">Hidden by parent</Badge>
-                    ) : null}
-                    {active.confidence !== "high" ? <Badge variant="secondary">Guessed</Badge> : null}
-                  </div>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setEditorOpen(false)}
-                  aria-expanded={true}
-                  aria-controls="element-editor"
-                  aria-label="Collapse element editor"
-                >
-                  <PanelRightClose />
-                </Button>
-              </div>
-
-              <Label htmlFor="include">Include</Label>
-              <select
-                id="include"
-                className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
-                value={active.include}
-                onChange={(event) => changeInclude(event.target.value as A11yNode["include"])}
-              >
-                <option value="focusable">Focusable</option>
-                <option value="hidden">Hidden</option>
-                <option value="container">Container</option>
-              </select>
-
-              {showGrouping ? (
-                <>
-                  <Label htmlFor="children">Grouping</Label>
-                  <select
-                    id="children"
-                    className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
-                    value={groupingChoices.includes(active.children) ? active.children : groupingChoices[0]}
-                    onChange={(event) => changeGrouping(event.target.value as A11yNode["children"])}
-                  >
-                    {groupingChoices.map((mode) => (
-                      <option key={mode} value={mode}>
-                        {groupingLabel(mode)}
-                      </option>
-                    ))}
-                  </select>
-                </>
-              ) : null}
-
-              {showSpoken ? (
-                <>
-                  <Label htmlFor="label">Spoken label</Label>
-                  <Input
-                    id="label"
-                    value={platform === "ios" ? active.ios.label : active.android.contentDescription}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      updateNode(active.id, {
-                        ios: { ...active.ios, label: value },
-                        android: { ...active.android, contentDescription: value },
-                      });
-                    }}
-                  />
-
-                  {showValueField(active, platform) ? (
-                    <>
-                      <Label htmlFor="value">Value or state</Label>
-                      <Input
-                        id="value"
-                        value={platform === "ios" ? active.ios.value : active.android.state}
-                        onChange={(event) => {
-                          const value = event.target.value;
-                          updateNode(active.id, {
-                            ios: { ...active.ios, value },
-                            android: { ...active.android, state: value },
-                          });
-                        }}
-                      />
-                    </>
-                  ) : null}
-
-                  {showHintField(active, platform) ? (
-                    <>
-                      <Label htmlFor="hint">VoiceOver hint</Label>
-                      <Input
-                        id="hint"
-                        value={active.ios.hint}
-                        onChange={(event) => updateNode(active.id, { ios: { ...active.ios, hint: event.target.value } })}
-                      />
-                    </>
-                  ) : null}
-
-                  <Label htmlFor="role">Role</Label>
-                  <Input
-                    id="role"
-                    value={active.android.role}
-                    onChange={(event) =>
-                      updateNode(active.id, {
-                        android: { ...active.android, role: event.target.value },
-                        ios: { ...active.ios, traits: [event.target.value] },
-                      })
-                    }
-                  />
-
-                  <label className="flex items-center gap-2 text-sm">
-                    <Switch
-                      checked={active.heading}
-                      onCheckedChange={(checked) => updateNode(active.id, { heading: Boolean(checked) })}
-                    />
-                    Heading
-                  </label>
-                </>
-              ) : null}
+          {selected && !narrow ? (
+            <aside className="flex w-[min(28rem,42vw)] shrink-0 flex-col gap-3 overflow-y-auto border-l border-border bg-background p-4">
+              {stopTiles}
+              {editorPanel}
             </aside>
           ) : null}
+
+          {selected && narrow ? (
+            <div
+              className="absolute inset-x-0 bottom-28 z-30 flex max-h-[min(52vh,28rem)] flex-col overflow-hidden rounded-t-2xl border border-border bg-card shadow-lg"
+              role="dialog"
+              aria-label="Selected layer"
+            >
+              <div className="flex items-center justify-between border-b border-border px-4 py-2">
+                <p className="text-sm font-medium">Stops and editor</p>
+                <Button variant="ghost" size="icon" onClick={clearSelection} aria-label="Close selected layer">
+                  <X />
+                </Button>
+              </div>
+              <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto p-4">
+                {stopTiles}
+                {editorPanel}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-40 flex justify-center px-3">
+            <div className="pointer-events-auto flex w-full max-w-4xl flex-col gap-3 rounded-2xl border border-border bg-background/95 p-3 shadow-lg backdrop-blur">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className={`flex h-4 items-center ${speech && speakingId === active?.id ? "text-primary" : "text-muted-foreground"}`}>
+                    <SoundWave speaking={Boolean(speech && speakingId === active?.id)} />
+                  </span>
+                  <p className="whitespace-nowrap text-[14px] leading-none text-muted-foreground">
+                    {platform === "ios" ? "VoiceOver" : "TalkBack"} caption
+                  </p>
+                </div>
+                <div className="flex items-center gap-1">
+                  <Select
+                    value={platform}
+                    onValueChange={(value) => {
+                      if (value === "ios" || value === "android") setPlatform(value);
+                    }}
+                  >
+                    <SelectTrigger aria-label="Screen reader platform" size="sm">
+                      <SelectValue>
+                        {(value) => (value === "android" ? "TalkBack" : "VoiceOver")}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="end" alignItemWithTrigger={false}>
+                      <SelectItem value="ios">VoiceOver</SelectItem>
+                      <SelectItem value="android">TalkBack</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <VoiceSwitch
+                    checked={speech}
+                    onCheckedChange={(checked) => {
+                      setSpeech(checked);
+                      if (!checked) {
+                        window.speechSynthesis.cancel();
+                        setSpeakingId(null);
+                      }
+                    }}
+                  />
+                  <Popover>
+                    <PopoverTrigger
+                      aria-label="About speak approximation"
+                      className="inline-flex size-8 items-center justify-center text-foreground"
+                    >
+                      <Info className="size-4" />
+                    </PopoverTrigger>
+                    <PopoverContent side="top" align="end" className="w-72 p-3 text-sm leading-6">
+                      Browser speech is an approximation. It does not match device VoiceOver or TalkBack.
+                    </PopoverContent>
+                  </Popover>
+                </div>
+              </div>
+              <p className="text-[16px] italic">
+                {caption || "Select a numbered stop to preview the announcement."}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" onClick={() => step(-1)}>
+                  Previous
+                </Button>
+                <Button variant="outline" onClick={() => step(1)}>
+                  Next
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => setModel((current) => (current ? { ...current, sequence: null } : current))}
+                >
+                  Reset order
+                </Button>
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
       )}
 
       <Dialog
