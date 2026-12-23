@@ -299,16 +299,20 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
       const image = imageRef.current;
       if (image) setFrameWidth(image.clientWidth);
       if (!workspace || !model || selected) return;
-      const padX = isNarrow ? 24 : 64;
-      const padY = isNarrow ? 220 : 240;
+      const padX = isNarrow ? 16 : 64;
+      const padY = isNarrow ? 280 : 260;
       const maxW = Math.max(160, (canvas?.clientWidth ?? workspace.clientWidth) - padX);
       const maxH = Math.max(200, (canvas?.clientHeight ?? workspace.clientHeight) - padY);
       const scale = Math.min(maxW / model.width, maxH / model.height);
       setOverviewFitWidth(model.width * scale);
     }
     measure();
+    const observer = new ResizeObserver(measure);
+    if (workspaceRef.current) observer.observe(workspaceRef.current);
+    if (canvasRef.current) observer.observe(canvasRef.current);
     window.addEventListener("resize", measure);
     return () => {
+      observer.disconnect();
       window.removeEventListener("resize", measure);
       if (longPressTimer.current != null) window.clearTimeout(longPressTimer.current);
     };
@@ -836,7 +840,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
           <div
             ref={canvasRef}
             className={`relative min-h-0 flex-1 overflow-auto ${
-              selected && narrow ? "pb-[min(58vh,32rem)]" : "pb-52"
+              selected && narrow ? "pb-[min(58vh,32rem)]" : "pb-56"
             }`}
             onClick={(event) => {
               if (event.target === event.currentTarget) clearSelection();
@@ -937,7 +941,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
 
           {selected && narrow ? (
             <div
-              className="absolute inset-x-0 bottom-44 z-30 flex max-h-[min(48vh,26rem)] flex-col overflow-hidden rounded-t-2xl border border-border bg-card shadow-lg"
+              className="absolute inset-x-0 bottom-48 z-30 flex max-h-[min(46vh,25rem)] flex-col overflow-hidden rounded-t-2xl border border-border bg-card shadow-lg"
               role="dialog"
               aria-label="Selected layer"
             >
@@ -955,7 +959,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
           ) : null}
 
           <div className="pointer-events-none absolute inset-x-0 bottom-4 z-40 flex justify-center px-3">
-            <div className="pointer-events-auto flex w-full max-w-4xl flex-col gap-3 rounded-2xl border border-border bg-background/95 p-3 shadow-lg backdrop-blur">
+            <div className="pointer-events-auto flex w-full max-w-4xl flex-col gap-2 rounded-2xl border border-border bg-background/95 p-2 shadow-lg backdrop-blur sm:gap-3 sm:p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className={`flex h-4 items-center ${speech && speakingId === active?.id ? "text-primary" : "text-muted-foreground"}`}>
@@ -1005,7 +1009,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                   </Popover>
                 </div>
               </div>
-              <p className="text-[16px] italic">
+              <p className="line-clamp-2 text-[15px] italic sm:text-[16px]">
                 {caption || "Select a numbered stop to preview the announcement."}
               </p>
               <div className="flex flex-wrap gap-2">
