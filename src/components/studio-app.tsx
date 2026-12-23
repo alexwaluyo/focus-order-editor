@@ -243,7 +243,9 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     ? selected && !narrow
       ? overviewFitWidth * 1.5
       : overviewFitWidth
-    : 280;
+    : narrow
+      ? 320
+      : 280;
 
   useEffect(() => {
     if (!model) return;
@@ -293,13 +295,14 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
       const isNarrow = !window.matchMedia("(min-width: 1024px)").matches;
       setNarrow(isNarrow);
       const workspace = workspaceRef.current;
+      const canvas = canvasRef.current;
       const image = imageRef.current;
       if (image) setFrameWidth(image.clientWidth);
-      if (!workspace || !model) return;
-      const padX = 64;
-      const padY = 200;
-      const maxW = Math.max(160, workspace.clientWidth - padX);
-      const maxH = Math.max(240, workspace.clientHeight - padY);
+      if (!workspace || !model || selected) return;
+      const padX = isNarrow ? 24 : 64;
+      const padY = isNarrow ? 220 : 240;
+      const maxW = Math.max(160, (canvas?.clientWidth ?? workspace.clientWidth) - padX);
+      const maxH = Math.max(200, (canvas?.clientHeight ?? workspace.clientHeight) - padY);
       const scale = Math.min(maxW / model.width, maxH / model.height);
       setOverviewFitWidth(model.width * scale);
     }
@@ -549,7 +552,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
   const selectedReachability = model && active ? layerReachability(model, active.id) : null;
 
   const stopTiles = model ? (
-    <div className="flex min-h-0 flex-col gap-3">
+    <div className="flex flex-col gap-3">
       {active && !activeIsStop ? (
         <div className="rounded-xl border-2 border-primary bg-card px-3 py-3">
           <p className="text-sm text-muted-foreground">Selected layer</p>
@@ -566,7 +569,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
         </div>
       ) : null}
 
-      <ol className="grid max-h-72 gap-2 overflow-y-auto pr-1">
+      <ol className="grid gap-2 pr-1">
         {stops.map((id, index) => {
           const node = model.nodes[id];
           if (!node) return null;
@@ -833,15 +836,15 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
           <div
             ref={canvasRef}
             className={`relative min-h-0 flex-1 overflow-auto ${
-              selected && narrow ? "pb-[min(52vh,28rem)]" : "pb-44"
+              selected && narrow ? "pb-[min(58vh,32rem)]" : "pb-52"
             }`}
             onClick={(event) => {
               if (event.target === event.currentTarget) clearSelection();
             }}
           >
             <div
-              className={`flex min-h-full px-4 py-6 ${
-                selected && !narrow ? "items-start justify-start" : "items-center justify-center"
+              className={`flex min-h-full py-6 ${
+                selected && !narrow ? "items-start justify-start px-4" : "items-center justify-center px-2 sm:px-4"
               }`}
               onClick={(event) => {
                 if (event.target === event.currentTarget) clearSelection();
@@ -934,7 +937,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
 
           {selected && narrow ? (
             <div
-              className="absolute inset-x-0 bottom-36 z-30 flex max-h-[min(52vh,28rem)] flex-col overflow-hidden rounded-t-2xl border border-border bg-card shadow-lg"
+              className="absolute inset-x-0 bottom-44 z-30 flex max-h-[min(48vh,26rem)] flex-col overflow-hidden rounded-t-2xl border border-border bg-card shadow-lg"
               role="dialog"
               aria-label="Selected layer"
             >
@@ -944,7 +947,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
                   <X />
                 </Button>
               </div>
-              <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto p-4">
+              <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto p-4 pb-6">
                 {stopTiles}
                 {editorPanel}
               </div>
