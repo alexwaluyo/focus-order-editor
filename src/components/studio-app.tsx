@@ -157,6 +157,15 @@ function containsPoint(bounds: Bounds, x: number, y: number) {
   return x >= bounds.x && x <= bounds.x + bounds.width && y >= bounds.y && y <= bounds.y + bounds.height;
 }
 
+function treeDepth(tree: ScreenModel["tree"], id: string, depth = 0): number {
+  if (tree.id === id) return depth;
+  for (const child of tree.children) {
+    const match = treeDepth(child, id, depth + 1);
+    if (match >= 0) return match;
+  }
+  return -1;
+}
+
 function layersAtPoint(model: ScreenModel, x: number, y: number): string[] {
   return collectTreeIds(model.tree)
     .map((id) => model.nodes[id])
@@ -164,7 +173,8 @@ function layersAtPoint(model: ScreenModel, x: number, y: number): string[] {
     .sort((left, right) => {
       const leftArea = (left.bounds?.width ?? 0) * (left.bounds?.height ?? 0);
       const rightArea = (right.bounds?.width ?? 0) * (right.bounds?.height ?? 0);
-      return leftArea - rightArea;
+      if (leftArea !== rightArea) return leftArea - rightArea;
+      return treeDepth(model.tree, right.id) - treeDepth(model.tree, left.id);
     })
     .map((node) => node.id);
 }
@@ -423,7 +433,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     const { x, y } = framePoint(model, image, clientX, clientY);
     const hits = layersAtPoint(model, x, y);
     if (hits.length === 0) {
-      selectLayer(model.tree.id, true);
+      selectLayer(model.tree.id);
       return;
     }
 
@@ -433,7 +443,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     const currentIndex = samePoint ? hits.indexOf(previous.id) : -1;
     const nextId = hits[(currentIndex + 1) % hits.length] ?? hits[0];
     lastLayerClick.current = { x, y, id: nextId };
-    selectLayer(nextId, true);
+    selectLayer(nextId);
   }
 
   function onPreviewClick(event: React.MouseEvent<HTMLButtonElement>) {
@@ -451,7 +461,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
     if (!image) return;
     const { x, y } = framePoint(model, image, event.clientX, event.clientY);
     const hitStops = stopsAtPoint(model, stops, x, y);
-    if (hitStops[0]) selectLayer(hitStops[0], true);
+    if (hitStops[0]) selectLayer(hitStops[0]);
   }
 
   function clearLongPress() {
@@ -638,7 +648,7 @@ export function StudioApp({ sampleOnly }: { sampleOnly: boolean }) {
               })}
               {active?.bounds && !activeIsStop ? (
                 <div
-                  className="pointer-events-none absolute rounded-md border-2 border-dashed border-[#1f3a34] shadow-[0_0_0_3px_rgba(31,58,52,0.35)]"
+                  className="pointer-events-none absolute rounded-md border-2 border-dashed border-white shadow-[0_0_0_2px_#1f3a34,0_0_0_4px_rgba(255,255,255,0.95)]"
                   style={overlayStyle(model, active.bounds)}
                   aria-hidden="true"
                 />
